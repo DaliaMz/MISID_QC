@@ -1,6 +1,7 @@
 #!/bin/bash
+#SBATCH --account=ssi_gen1
 #SBATCH --job-name=gtex_misid
-#SBATCH --array=1-30%15
+#SBATCH --array=1-10
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=16G
 #SBATCH --time=24:00:00
