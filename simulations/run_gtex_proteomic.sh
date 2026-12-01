@@ -27,18 +27,32 @@
 #   min agreement 0
 #   unknown detection off
 
-set -euo pipefail
-module load r/4.5.1
+set -eo pipefail
+
+# Activate Conda environment
+export HOME=/home/projects/ssi_gen1/people/dalmiz
+source ~/miniforge3/bin/activate
+conda activate jupyter
+
+set -u
 
 cd /home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/MISID_QC
-export N_TASKS=30
+
+# Automatically determine task ID and number of tasks
+TASK_ID="${SLURM_ARRAY_TASK_ID}"
+N_TASKS="${SLURM_ARRAY_TASK_COUNT}"
+
+# One thread per task
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
-# Extra runner arguments:
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out target_specificity=0.9,0.95,0.99" simulations/run_gtex_proteomic.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out covariate_col=SMTS|SMTSD|batch|tag out=simulations/results/gtex_proteomic_covariates force=TRUE" simulations/run_gtex_proteomic.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out disable_feasibility_gates=TRUE out=simulations/results/gtex_proteomic_nogate force=TRUE" simulations/run_gtex_proteomic.sh
-RUN_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=held_out target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 min_agreement=0 detect_unknown=FALSE}"
+# Default runner arguments
+RUN_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
+
+# Print environment and task information
+echo "Conda environment: ${CONDA_DEFAULT_ENV}"
+echo "Rscript: $(which Rscript)"
+echo "Task: ${TASK_ID}/${N_TASKS}"
+echo "RUN_ARGS: ${RUN_ARGS}"
 
 # shellcheck disable=SC2086
 Rscript simulations/Run_across_GTEX_proteomics_simulations.R \

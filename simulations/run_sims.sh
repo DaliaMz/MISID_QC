@@ -26,21 +26,32 @@
 # first_pass_agreement is recorded per scenario. Finished configs are skipped,
 # so use a new out= directory or force=TRUE after a code change. Setting RUN_ARGS
 # replaces the default arguments entirely.
+set -eo pipefail
 
-set -euo pipefail
-module load r/4.5.1
+# Activate Conda environment
+export HOME=/home/projects/ssi_gen1/people/dalmiz
+source ~/miniforge3/bin/activate
+conda activate jupyter
 
-cd /home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/MISID_QC   # repo root on the cluster; the scripts use paths relative to it
-export N_TASKS=60
-# One thread per task: the parallelism is the array.
+set -u
+
+cd /home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/MISID_QC
+
+# Automatically determine task ID and number of tasks
+TASK_ID="${SLURM_ARRAY_TASK_ID}"
+N_TASKS="${SLURM_ARRAY_TASK_COUNT}"
+
+# One thread per task
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
-# Extra runner arguments:
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_repeats=1,3,5 subset=rep==1" simulations/run_sims.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo target_specificity=0.9,0.95,0.99 subset=rep==1" simulations/run_sims.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out covariate_col=tissue|time out=simulations/results_covariates force=TRUE" simulations/run_sims.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out disable_feasibility_gates=TRUE out=simulations/results_nogate force=TRUE" simulations/run_sims.sh
+# Default runner arguments
 RUN_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
+
+# Print environment and task information
+echo "Conda environment: ${CONDA_DEFAULT_ENV}"
+echo "Rscript: $(which Rscript)"
+echo "Task: ${TASK_ID}/${N_TASKS}"
+echo "RUN_ARGS: ${RUN_ARGS}"
 
 # shellcheck disable=SC2086
 Rscript simulations/Run_across_simulated_data.R \
