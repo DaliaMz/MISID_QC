@@ -165,64 +165,27 @@ simulate_dataset <- function(type, var_label, var_discrete, var_cont, n_per_labe
 # ---- Scenario grid ----------------------------------------------------------
 
 # One crossed design, so every effect is estimated on the same footing:
-#   - gaussian: the full factorial of the factors below.
-#   - rnaseq, olink: a small check that the Gaussian findings carry over, at
-#     one label-variance level, crossed with the same nuisance levels.
-# The questions this design answers (see simulations/README.md): how well
-# detection and recovery work, and how far the package's internal estimates sit
-# from the truth, mainly as a function of first-pass agreement. That is driven by
-# label signal (var_label), mislabel rate and replication; the discrete and
-# continuous nuisance variance are contrasted as one factor ("nuisance"), none
-# versus both. Mislabel rate 0 measures false positives on clean data.
-# The shared group and sample counts span 3-20 groups and 3-30 samples per
-# group. The agreement gate is off in the runner.
-grid <- rbind(
-  CJ(type = "gaussian",
-     var_label    = c(0.05, 0.2, 0.5),
-     nuisance     = c("none", "both"),
-     n_labels     = benchmark_n_groups,
-     n_per_label  = benchmark_n_per_group,
-     misid_rate   = benchmark_misid_rates,
-     rep          = benchmark_reps),
-  CJ(type = c("rnaseq", "olink"),
-     var_label    = 0.2,
-     nuisance     = c("none", "both"),
-     n_labels     = benchmark_n_groups,
-     n_per_label  = benchmark_n_per_group,
-     misid_rate   = benchmark_misid_rates,
-     rep          = benchmark_reps)
+# Full factorial requested for label-signal sensitivity:
+# 25 individuals, 3/5/7/10/15/20/25/30 samples per individual,
+# 11 label-variance shares, 6 mislabel rates, and 3 repetitions.
+# Discrete and continuous nuisance variance are fixed at zero.
+grid <- CJ(
+  type = "gaussian",
+  var_label = c(0.05, 0.1, 0.2, 0.3, 0.4, 0.5,
+                 0.6, 0.7, 0.8, 0.9, 0.99),
+  n_labels = 25L,
+  n_per_label = c(3L, 5L, 7L, 10L, 15L, 20L, 25L, 30L),
+  misid_rate = c(0, 0.025, 0.05, 0.1, 0.2, 0.4),
+  rep = 1:3,
+  sorted = FALSE
 )
-if (!exists("covariate_nuisance_levels")) {
-  covariate_nuisance_levels <- "none"
-}
-if (!is.character(covariate_nuisance_levels) ||
-    !length(covariate_nuisance_levels) ||
-    anyNA(covariate_nuisance_levels) ||
-    any(!covariate_nuisance_levels %in%
-        c("none", "categorical", "numeric", "both"))) {
-  stop("covariate_nuisance_levels must contain only none, categorical, numeric, or both.")
-}
-covariate_nuisance_levels <- unique(covariate_nuisance_levels)
-grid <- grid[rep(seq_len(.N), each = length(covariate_nuisance_levels))]
-grid[, covariate_nuisance := rep(
-  covariate_nuisance_levels,
-  times = nrow(grid) / length(covariate_nuisance_levels)
-)]
 grid[, `:=`(
-  var_discrete = fifelse(nuisance == "both", 0.3, 0),
-  var_cont = fifelse(nuisance == "both", 0.2, 0),
+  nuisance = "none",
+  covariate_nuisance = "none",
+  var_discrete = 0,
+  var_cont = 0,
   var_tissue = 0,
   var_numeric_covariate = 0
-)]
-grid[covariate_nuisance %in% c("categorical", "both"),
-     var_tissue := 0.2]
-grid[covariate_nuisance %in% c("numeric", "both"),
-     var_numeric_covariate := 0.2]
-# Covariate scenarios replace the existing nuisance share so every variance
-# budget remains within 1; the tissue/time effects are the explicit nuisance.
-grid[covariate_nuisance != "none", `:=`(
-  var_discrete = 0,
-  var_cont = 0
 )]
 if (!exists("n_tissues")) n_tissues <- 4L
 if (!is.numeric(n_tissues) || length(n_tissues) != 1L ||

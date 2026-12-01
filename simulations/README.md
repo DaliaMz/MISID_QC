@@ -43,10 +43,10 @@ unknown individual with two samples. GTEx **tissue** scenarios add one unknown
 tissue class, sampled from an `SMTS` tissue absent from that scenario's enrolled
 labels, with two samples from distinct donors per unknown tissue. Unknown samples
 receive an observed label from an enrolled class and
-have `is_unknown = TRUE` and `is_misid = TRUE`. Each base GTEx scenario also has
-a paired version with no unknowns. `misid_rate` controls only the mislabels
-among enrolled samples, so a zero mislabel rate is not a completely clean
-scenario unless unknowns are disabled.
+have `is_unknown = TRUE` and `is_misid = TRUE`. GTEx scenarios use random
+tissue/donor sampling only. `misid_rate` controls only the mislabels among
+enrolled samples, so a zero mislabel rate is not a completely clean scenario
+unless unknowns are disabled.
 
 To change the defaults when sourcing the GTEx generator, set
 `n_unknown_individuals`, `n_unknown_tissues` and
@@ -129,15 +129,12 @@ and prints the key numbers. Q1 to Q4 use one config (the most common, or
 
 ## Simulated-dataset benchmark
 
-`Simulate_full_dataset.R` and both GTEx tasks use the shared benchmark grid:
-mislabel rates `0, 0.05, 0.1, 0.2, 0.4`, group counts
-`3, 5, 10, 20`, and samples per group `3, 6, 10, 20, 30`, with 3 repetitions.
-The synthetic grid adds Gaussian label variance `0.05, 0.2, 0.5`, nuisance
-variance (none or both batch and continuous), and data types Gaussian, RNA-seq,
-and Olink. The base synthetic grid contains 3,000 settings; the unknown/no-
-unknown expansion produces 6,000 scenarios. Covariate-mode expansion is
-controlled separately. The GTEx tissue and individual grids use the same
-mislabel-rate, group-count, and sample-count dimensions. The scenario numbering
+`Simulate_full_dataset.R` uses a Gaussian-only full factorial with 25 labels:
+`n_per_label = 3, 5, 7, 10, 15, 20, 25, 30`,
+`var_label = 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.99`,
+mislabel rates `0, 0.025, 0.05, 0.1, 0.2, 0.4`, and 3 repetitions.
+`var_discrete` and `var_cont` are fixed at zero. This is 1,584 base settings
+before unknown/no-unknown expansion and 3,168 scenarios after expansion. The scenario numbering
 is new, so results from earlier grids are not comparable scenario by scenario.
 `introduce_misid()`
 redraws when a label would keep fewer than 2 samples, which the package
@@ -240,19 +237,12 @@ flags. Configuration names include `nogeneral` to avoid resuming older calls.
 
 ## GTEx benchmark scenarios and settings
 
-`Simulate_from_GTEX_grid.R` builds tissue and individual tasks with the shared
-group and sample-count grid: 3, 5, 10, or 20 groups and 3, 6, 10, 20, or 30
-samples per group, at mislabel rates 0, 0.05, 0.1, 0.2, and 0.4, with 3
-repetitions. This gives 600 base GTEx settings and 1,200
+`Simulate_from_GTEX_grid.R` builds tissue and individual tasks with 5, 10, or
+20 groups and 2, 3, 5, 7, 10, 15, 20, 30, 40, or 50 samples per group, at
+mislabel rates 0, 0.05, 0.1, 0.2, and 0.4, with 3 repetitions. This gives 900
+base GTEx settings and 1,800
 unknown/no-unknown scenarios before filtering or insufficient-source checks.
-The numbering and seeds come from the original
-Set `matching_modes="paired"` before sourcing to generate tissue-matched
-individual scenarios or individual-matched tissue scenarios. In paired
-individual scenarios, each selected donor receives one sample from the same
-tissue set as every other donor, as complete as the source permits. In paired
-tissue scenarios, each tissue label uses the same set of donors. Set
-`matching_modes=c("random","paired")` to benchmark both designs; the default
-remains `"random"` and preserves existing scenario numbering. The numbering and seeds come from the original
+Scenarios use random tissue/donor sampling only. The numbering and seeds come from the original
 grid, so scenarios shared with earlier runs keep their numbers and seeds. Set
 `keep_sets` or `keep_rates` before sourcing to change the
 subset. The runners default to 5-fold CV and

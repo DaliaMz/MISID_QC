@@ -6,22 +6,26 @@ sys.source("simulations/Simulate_full_dataset.R", envir = synthetic)
 synthetic_grid_counts <- synthetic$grid[, .N, by = .(
   type, var_label, nuisance, n_labels, n_per_label, misid_rate, rep
 )]
-stopifnot(nrow(synthetic_grid_counts) == 3000L,
+stopifnot(nrow(synthetic_grid_counts) == 1584L,
           all(synthetic_grid_counts$N == 2L),
           setequal(synthetic$grid$n_unknown_individuals, c(0L, 1L)),
-          setequal(synthetic$grid$n_labels, c(3L, 5L, 10L, 20L)),
-          setequal(synthetic$grid$n_per_label, c(3L, 6L, 10L, 20L, 30L)),
-          setequal(synthetic$grid$misid_rate, c(0, 0.05, 0.1, 0.2, 0.4)),
-          nrow(synthetic$grid) == 6000L,
+          unique(synthetic$grid$n_labels) == 25L,
+          setequal(synthetic$grid$n_per_label,
+                   c(3L, 5L, 7L, 10L, 15L, 20L, 25L, 30L)),
+          setequal(synthetic$grid$var_label,
+                   c(0.05, 0.1, 0.2, 0.3, 0.4, 0.5,
+                     0.6, 0.7, 0.8, 0.9, 0.99)),
+          setequal(synthetic$grid$misid_rate,
+                   c(0, 0.025, 0.05, 0.1, 0.2, 0.4)),
+          all(synthetic$grid$var_discrete == 0),
+          all(synthetic$grid$var_cont == 0),
+          nrow(synthetic$grid) == 3168L,
           !anyDuplicated(synthetic$grid$scenario))
 covariate_grid_env <- new.env(parent = globalenv())
-covariate_grid_env$covariate_nuisance_levels <-
-  c("none", "categorical", "numeric", "both")
 covariate_grid_env$n_unknown_individuals <- 0L
 sys.source("simulations/Simulate_full_dataset.R", envir = covariate_grid_env)
-stopifnot(nrow(covariate_grid_env$grid) == 12000L,
-          setequal(covariate_grid_env$grid$covariate_nuisance,
-                   c("none", "categorical", "numeric", "both")),
+stopifnot(nrow(covariate_grid_env$grid) == 1584L,
+          setequal(covariate_grid_env$grid$covariate_nuisance, "none"),
           all(covariate_grid_env$grid$n_tissues == 4L),
           all(covariate_grid_env$grid$var_label +
               covariate_grid_env$grid$var_discrete +
@@ -218,18 +222,6 @@ stopifnot(saved$params$n_unknown_individuals == 2L,
           saved$params$unknown_samples_per_individual == 2L)
 gtex$n_unknown_individuals <- 0L
 stopifnot(!any(gtex$build_scenario(scenario)$is_unknown))
-matched_individual <- copy(scenario)
-matched_individual[, `:=`(
-  matching = "paired",
-  n_labels = 10L,
-  n_per_label = 4L
-)]
-gtex$n_unknown_individuals <- 0L
-matched_individual_meta <- gtex$build_scenario(matched_individual)
-stopifnot(nrow(matched_individual_meta) == 40L,
-          all(matched_individual_meta[, uniqueN(SMTSD), by = ID][
-            , V1] == 4L),
-          uniqueN(matched_individual_meta$SMTSD) <= 4L)
 gtex$n_unknown_individuals <- 100L
 stopifnot(inherits(try(gtex$build_scenario(scenario), silent = TRUE),
                    "try-error"))
@@ -247,23 +239,6 @@ stopifnot(nrow(tissue_unknown) == 2L,
       all(tissue_unknown$label_observed %in% tissue_known$label_true),
       !any(tissue_unknown$label_true %in% tissue_meta$label_observed),
       uniqueN(tissue_unknown$ID) == 2L)
-matched_tissue <- copy(tissue)
-matched_tissue[, `:=`(matching = "paired", n_unknown_tissues = 0L)]
-gtex$n_unknown_tissues <- 0L
-matched_tissue_meta <- gtex$build_scenario(matched_tissue)
-matched_tissue_ids <- matched_tissue_meta[, .(ID = unique(ID))]
-common_across_tissues <- matched_tissue_meta[
-  , .(n_tissues = uniqueN(SMTSD)), by = ID]
-stopifnot(nrow(matched_tissue_meta) ==
-            uniqueN(matched_tissue_meta$SMTS) *
-            matched_tissue$n_per_label,
-          all(common_across_tissues$n_tissues > 0L),
-          all(matched_tissue_meta[, .(n = uniqueN(ID)), by = SMTS][, n] ==
-              matched_tissue$n_per_label),
-          length(Reduce(intersect,
-                        split(matched_tissue_meta$ID,
-                              matched_tissue_meta$SMTS))) ==
-            matched_tissue$n_per_label)
 tissue_saved <- gtex$simulate_gtex_grid(tissue)[[1L]]
 stopifnot(tissue_saved$params$unknown_samples_per_tissue == 2L,
           sum(tissue_saved$meta$is_unknown) == 2L)
@@ -285,10 +260,6 @@ stopifnot(setequal(gtex_grid_counts$task, c("individual", "tissue")),
       setequal(gtex_grid_counts[task == "tissue", n_unknown_tissues],
            c(0L, 1L)),
           !anyDuplicated(gtex$grid$scenario))
-gtex$matching_modes <- c("random", "paired")
-sys.source("simulations/Simulate_from_GTEX_grid.R", envir = gtex)
-stopifnot(setequal(gtex$grid$matching, c("random", "paired")),
-          length(unique(gtex$grid$scenario)) == nrow(gtex$grid))
 
 source("simulations/score_unknown.R")
 truth <- data.frame(sample = letters[1:6],
