@@ -19,12 +19,13 @@
 #   subset            data.table expression on the scenario parameters
 #   scenarios         R expression for scenario numbers, e.g. 1:20
 #   cv_folds, mismatch_repeats, mismatch_rate, margin_coverage,
-#   target_specificity, detect_unknown
+#   target_specificity, min_accuracy, detect_unknown
 #                     comma-separated values to compare; every combination is
 #                     run, e.g.  cv_folds=5,loo mismatch_repeats=1,3
 #                     margin_coverage=0.01,0.025,0.05
 #                     mismatch_rate=0.1,held_out
 #                     target_specificity=0.9,0.95,0.99   ("loo" = leave-one-out)
+#                     min_accuracy=0.85,0.9,0.95
 #                     defaults: 5, 3, 0.025, 0.95 (mismatch_repeats >= 2 is
 #                     margin_coverage is the quantile of selected correct-
 #                     sample reference margins above which a disagreeing
@@ -58,9 +59,12 @@ opt <- list(scenarios_file = "simulations/results/gtex_scenarios.rds",
             task_id = Sys.getenv("SLURM_ARRAY_TASK_ID", "1"), n_tasks = "1",
             subset = "", scenarios = "", cv_folds = "5", mismatch_repeats = "3", target_specificity = "0.95",
             margin_coverage = "0.025", mismatch_rate = "0.1",
+            min_accuracy = "0.9",
             detect_unknown = "FALSE",
             covariate_col = "",
-            min_agreement = "0", force = "FALSE")
+            min_agreement = "0", assess_feasibility = "TRUE",
+            correction_gate_enabled = "TRUE",
+            disable_feasibility_gates = "FALSE", force = "FALSE")
 for (a in args[grepl("=", args)]) {
   kv <- strsplit(a, "=", fixed = TRUE)[[1]]
   if (kv[1] == "refit_clean") stop("refit_clean has been removed; models are not refit.")
@@ -73,6 +77,11 @@ for (a in args[grepl("=", args)]) {
 # "loo" for leave-one-sample-out (cv_folds = NULL in the package). A number
 # is capped at the smallest observed label count of the scenario.
 as_vals <- function(x) strsplit(x, ",", fixed = TRUE)[[1]]
+covariate_vals <- function(x) {
+  if (!nzchar(x)) return(character())
+  x <- gsub("[;|]", ",", x)
+  trimws(as_vals(x))
+}
 mismatch_rates <- as_vals(opt$mismatch_rate)
 numeric_rates <- suppressWarnings(as.numeric(mismatch_rates))
 if (!length(mismatch_rates) || any(!nzchar(mismatch_rates)) ||
@@ -83,21 +92,44 @@ if (!length(mismatch_rates) || any(!nzchar(mismatch_rates)) ||
 }
 mismatch_rates[mismatch_rates != "held_out"] <-
   as.character(numeric_rates[mismatch_rates != "held_out"])
+min_accuracy_values <- as.numeric(as_vals(opt$min_accuracy))
+if (!length(min_accuracy_values) || any(!is.finite(min_accuracy_values)) ||
+    any(min_accuracy_values < 0 | min_accuracy_values > 1)) {
+  stop("min_accuracy must contain finite values from 0 to 1.")
+}
 configs <- CJ(cv_folds = as_vals(opt$cv_folds),
               mismatch_repeats = as.integer(as_vals(opt$mismatch_repeats)),
               mismatch_rate = unique(mismatch_rates),
               margin_coverage = as.numeric(as_vals(opt$margin_coverage)),
               target_specificity = as.numeric(as_vals(opt$target_specificity)),
+              min_accuracy = as.numeric(as_vals(opt$min_accuracy)),
               detect_unknown = as.logical(as_vals(opt$detect_unknown)),
               sorted = FALSE)
 # The suffix distinguishes dual calibration and verdicts from historical runs.
-configs[, cfg := sprintf("cv%s_mr%d_mc%s_ts%s%s%s_dualcal_simspec_corrcal_nogeneral_verdict10", cv_folds, mismatch_repeats,
-                         margin_coverage, target_specificity,
+configs[, cfg := sprintf("cv%s_mr%d_mc%s_ts%s_ma%s%s%s_dualcal_simspec_corrcal_nogeneral_verdict10", cv_folds, mismatch_repeats,
+                         margin_coverage, target_specificity, min_accuracy,
                          ifelse(mismatch_rate == "0.1", "", paste0("_swap", mismatch_rate)),
                             ifelse(detect_unknown, "_du", ""))]
 if (nzchar(opt$covariate_col)) {
-  covariate_suffix <- gsub("[^A-Za-z0-9]+", "-", opt$covariate_col)
+  covariate_suffix <- gsub("[^A-Za-z0-9]+", "-", covariate_vals(opt$covariate_col))
   configs[, cfg := paste0(cfg, "_cov", covariate_suffix)]
+}
+disable_gates <- identical(tolower(trimws(opt$disable_feasibility_gates)), "true")
+assess_feasibility <- if (disable_gates) FALSE else
+  as.logical(opt$assess_feasibility)
+correction_gate_enabled <- if (disable_gates) FALSE else
+  as.logical(opt$correction_gate_enabled)
+if (is.na(assess_feasibility) || is.na(correction_gate_enabled)) {
+  stop("assess_feasibility and correction_gate_enabled must be TRUE or FALSE.")
+}
+cat(sprintf(
+  "Effective GTEx runner settings: scenarios_file=%s, out=%s, cv_folds=%s, mismatch_rate=%s, target_specificity=%s, min_accuracy=%s, detect_unknown=%s, min_agreement=%s, disable_feasibility_gates=%s\n",
+  opt$scenarios_file, opt$out, opt$cv_folds, opt$mismatch_rate,
+  opt$target_specificity, opt$min_accuracy, opt$detect_unknown, opt$min_agreement,
+  opt$disable_feasibility_gates
+))
+if (!as.logical(opt$combine) && !file.exists(opt$scenarios_file)) {
+  stop("GTEx scenario RDS does not exist: ", opt$scenarios_file)
 }
 task_id <- as.integer(opt$task_id); n_tasks <- as.integer(opt$n_tasks)
 stopifnot(task_id >= 1L, task_id <= n_tasks)
@@ -238,17 +270,20 @@ run_config <- function(sim, id, cfg, meta, X, md) {
   rate <- if (cfg$mismatch_rate == "held_out") "held_out" else
     as.numeric(cfg$mismatch_rate)
   covariate_col <- if (nzchar(opt$covariate_col)) {
-    as_vals(opt$covariate_col)
+    covariate_vals(opt$covariate_col)
   } else {
     NULL
   }
   check_args <- list(detect_unknown = cfg$detect_unknown, mismatch_rate = rate,
                      min_agreement = as.numeric(opt$min_agreement),
-                     covariate_col = covariate_col)
+                     covariate_col = covariate_col,
+                     assess_feasibility = assess_feasibility,
+                     correction_gate_enabled = correction_gate_enabled)
   args <- c(list(expr = X, metadata = md, sample_col = "sample", id_col = "label",
                  cv_folds = folds, progress = FALSE,
                  mismatch_repeats = cfg$mismatch_repeats,
                  margin_coverage = cfg$margin_coverage,
+                 min_accuracy = as.numeric(cfg$min_accuracy),
                  target_specificity = cfg$target_specificity), check_args)
   r <- tryCatch(
     withCallingHandlers(do.call(check_annotations, args),

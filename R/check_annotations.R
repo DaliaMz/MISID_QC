@@ -66,6 +66,9 @@
 #'   retained at the correction cutoff before candidate corrections are enabled.
 #' @param correction_repeat_tolerance Maximum permitted shortfall of the lowest
 #'   repeat-level correction accuracy below `min_accuracy`.
+#' @param correction_gate_enabled Whether candidate corrections require the
+#'   correction calibration gate. Set to `FALSE` for exploratory runs that
+#'   should retain all otherwise qualified disagreement candidates.
 #' @param detect_unknown If `FALSE`, unknown-individual detection is switched
 #'   off: no stranger validation is run, no sample is marked as a potential
 #'   unknown individual.
@@ -151,6 +154,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
                               covariate_col = NULL,
                               min_correction_samples = 20L,
                               correction_repeat_tolerance = 0.05,
+                              correction_gate_enabled = TRUE,
                               diagnostics = FALSE) {
   expr <- as.matrix(expr)
   storage.mode(expr) <- "double"
@@ -231,6 +235,11 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
       correction_repeat_tolerance < 0 ||
       correction_repeat_tolerance > 1) {
     stop("correction_repeat_tolerance must be a single number between 0 and 1.")
+  }
+  if (!is.logical(correction_gate_enabled) ||
+      length(correction_gate_enabled) != 1L ||
+      is.na(correction_gate_enabled)) {
+    stop("correction_gate_enabled must be TRUE or FALSE.")
   }
   if (!is.numeric(unknown_stray_samples) ||
       length(unknown_stray_samples) != 1L ||
@@ -486,12 +495,36 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   )
 
   correction_threshold <- .correction_threshold(simulation, min_accuracy)
-  correction_gate <- .correction_gate(
-    simulation, correction_threshold, length(y), min_accuracy,
-    min_correction_samples, correction_repeat_tolerance
-  )
+  correction_gate <- if (!correction_gate_enabled) {
+    list(
+      status = "disabled",
+      reason = "Correction gate disabled by configuration.",
+      threshold = correction_threshold$threshold,
+      n_input = length(y),
+      n_input_required = 20L,
+      n_eligible = correction_threshold$n_eligible,
+      n_retained = correction_threshold$n_retained,
+      n_retained_required = min_correction_samples,
+      coverage = correction_threshold$coverage,
+      accuracy = correction_threshold$accuracy,
+      target_accuracy = min_accuracy,
+      repeat_accuracy = correction_threshold$repeat_accuracy,
+      repeat_accuracy_range = correction_threshold$repeat_accuracy_range,
+      repeat_tolerance = correction_repeat_tolerance
+    )
+  } else {
+    .correction_gate(
+      simulation, correction_threshold, length(y), min_accuracy,
+      min_correction_samples, correction_repeat_tolerance
+    )
+  }
+  correction_cutoff <- if (correction_gate_enabled) {
+    correction_threshold$threshold
+  } else {
+    -Inf
+  }
   confident_prediction <- .confident_prediction(
-    predicted_id, y, top_margin, correction_threshold$threshold
+    predicted_id, y, top_margin, correction_cutoff
   )
   unknown_threshold <- if (!detect_unknown) {
     NA_real_

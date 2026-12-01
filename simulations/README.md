@@ -161,6 +161,50 @@ or use `run_gtex.pbs` for the GTEx benchmark.
 Both runners pool top-minus-each-alternative margins for the observed and
 simulated holdout reference.
 
+Correction accuracy targets can be swept with `min_accuracy=0.85,0.9,0.95`
+in synthetic, GTEx, and GTEx-proteomics runners. The default is `0.9`.
+
+## GTEx proteomics simulations
+
+`Simulate_proteomics_from_GTEX_grid.R` builds tissue and individual benchmark
+scenarios from GTEx proteomics metadata and an expression matrix. Metadata
+requires `SAMPID`, `SUBJID`, `SMTS`, `SMTSD`, and may include `batch` and
+`tag`. The expression matrix may be proteins by samples or samples by proteins;
+for CSV inputs, the script supports `SAMPID` as a sample-name column.
+
+Build the scenario bundle:
+
+```sh
+Rscript simulations/Simulate_proteomics_from_GTEX_grid.R \
+  metadata=/path/to/gtex_proteomics_metadata.rds \
+  expr=/path/to/gtex_proteomics_expression.rds \
+  out=simulations/results/gtex_proteomics_scenarios.rds
+```
+
+The default grid uses tissues/individuals `5,10,20`, samples per group
+`2,3,5,7,10,15,20,30,40,50`, mislabel rates `0,0.05,0.1,0.2,0.4`, and three
+repetitions. Combinations that the data cannot support are omitted.
+
+Submit the Slurm benchmark:
+
+```sh
+sbatch simulations/run_gtex_proteomic.sh
+```
+
+Override runner settings:
+
+```sh
+sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out target_specificity=0.9,0.95,0.99 out=simulations/results/gtex_proteomics_nogate disable_feasibility_gates=TRUE force=TRUE" simulations/run_gtex_proteomic.sh
+```
+
+After the array finishes, combine rows:
+
+```sh
+Rscript simulations/Run_across_GTEX_proteomics_simulations.R \
+  combine=TRUE \
+  out=simulations/results/gtex_proteomics_nogate
+```
+
 Both runners also accept `mismatch_rate=held_out` or a comma-separated
 comparison such as `mismatch_rate=0.1,held_out`. The held-out fraction is
 computed over all input samples and applied to the simulation reference; it is

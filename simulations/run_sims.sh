@@ -20,7 +20,8 @@
 # Each task reads the whole simulated dataset file once, hence the memory request.
 #
 # The default run is the primary config only (5-fold CV, 3 label-swap repeats,
-# target_specificity 0.95) with the agreement gate off (min_agreement=0);
+# target_specificity 0.95, mismatch_rate 0.1) with the agreement gate off
+# (min_agreement=0);
 # first_pass_agreement is recorded per scenario. Finished configs are skipped,
 # so use a new out= directory or force=TRUE after a code change. Setting RUN_ARGS
 # replaces the default arguments entirely.
@@ -33,13 +34,12 @@ export N_TASKS=60
 # One thread per task: the parallelism is the array.
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
-# Extra runner arguments, e.g. one-at-a-time sweeps on a subset
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=5 mismatch_repeats=1,3,5 subset=rep==1" simulations/run_sims.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=5 target_specificity=0.9,0.95,0.99 subset=rep==1" simulations/run_sims.sh
-#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo subset=rep==1" simulations/run_sims.sh
-#   RUN_ARGS="cv_folds=5 mismatch_rate=0.1,held_out" sbatch simulations/run_sims.sh
-# (no spaces or quotes inside RUN_ARGS values)
-RUN_ARGS="${RUN_ARGS:-cv_folds=5}"
+# Extra runner arguments:
+#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_repeats=1,3,5 subset=rep==1" simulations/run_sims.sh
+#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo target_specificity=0.9,0.95,0.99 subset=rep==1" simulations/run_sims.sh
+#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out covariate_col=tissue|time out=simulations/results_covariates force=TRUE" simulations/run_sims.sh
+#   sbatch --export=ALL,RUN_ARGS="cv_folds=loo mismatch_rate=held_out disable_feasibility_gates=TRUE out=simulations/results_nogate force=TRUE" simulations/run_sims.sh
+RUN_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
 
 # shellcheck disable=SC2086
 Rscript simulations/Run_across_simulated_data.R \
