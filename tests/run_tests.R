@@ -379,7 +379,8 @@ seed_before <- .Random.seed
 annotation_report(diagnostic_result, report_file)
 stopifnot(identical(seed_before, .Random.seed))
 pdf_bytes <- readBin(report_file, "raw", n = file.info(report_file)$size)
-stopifnot(length(grepRaw(charToRaw("/Type /Page"), pdf_bytes, all = TRUE)) == 7L)
+stopifnot(length(grepRaw(charToRaw("/Type /Page "), pdf_bytes, fixed = TRUE,
+                         all = TRUE)) == 2L)
 unlink(report_file)
 
 cv_progress_messages <- character()

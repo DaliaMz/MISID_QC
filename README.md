@@ -97,6 +97,9 @@ agreement) and is not overwritten by feasibility, which is reported separately
 in `results$feasibility`. All samples, including held-out samples, are
 `suspicious` only when their annotation margin exceeds the calibrated cutoff.
 Every input sample has a row in `predictions`.
+The status values are `no_evidence_of_incorrect_annotation`,
+`weak_disagreement`, `suspicious_with_candidate_correction`, and
+`suspicious_without_reliable_alternative`.
 For correction calibration, simulations include swapped samples plus unchanged
 samples predicted as a different identity. The lowest top-margin cutoff reaching
 `min_accuracy` (default 90%) on that filtered set is recorded in
@@ -161,13 +164,11 @@ The report marks detailed calibration plots unavailable if diagnostics were
 not retained. Its simulated validation estimates are exploratory, not true
 error rates or sample-level probabilities.
 
-The PDF plots boxplots of first-pass top and annotation margins for samples
-whose prediction matches vs. differs from the observed label (agreement is in
-the title), the first-pass exclusion margins,
-the annotation-threshold populations, correction accuracy/coverage, unknown
-individual margins, and feasibility gates. The first-pass table is kept
-separate from the final decisions. Diagnostics are opt-in because they retain
-additional intermediate score and margin data.
+The PDF is a two-page report: the first page summarizes sample outcomes,
+model feasibility, reference-set construction, and exploratory error estimates;
+the second page shows misannotation detection, identity recovery, and unknown
+detection calibration curves. Diagnostics are opt-in because detailed plots
+retain additional intermediate score and margin data.
 
 For one saved GTEx simulation scenario, run from the repository root:
 
