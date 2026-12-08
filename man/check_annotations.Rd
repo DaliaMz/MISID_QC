@@ -15,9 +15,9 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
 }
 \arguments{
 \item{expr}{Numeric expression matrix, features by samples, with unique sample names in \code{colnames(expr)}.}
-\item{metadata}{Data frame containing sample and observed identity columns.}
+\item{metadata}{Data frame containing sample and annotated identity columns.}
 \item{sample_col}{Name of the sample identifier column.}
-\item{id_col}{Name of the observed individual identifier column.}
+\item{id_col}{Name of the annotated individual identifier column.}
 \item{shrinkage}{Shrinkage fraction for the diagonal covariance target.}
 \item{target_specificity}{Minimum specificity for reference and unchanged simulated samples.}
 \item{assess_feasibility}{Whether to return task-specific feasibility assessments.}
@@ -37,10 +37,12 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
 \item{diagnostics}{Whether to retain intermediate gate and threshold data.}
 }
 \value{
-A list containing sample predictions, raw identity scores, performance,
-calibration, mismatch simulation, unknown-individual
-simulation, correction gate, held-out sample information, feasibility, thresholds, and
-optional diagnostics.
+A list containing five public sections: \code{predictions} for clean one-row-per-sample
+outcomes, \code{detailed_prediction_info} for scores and margins,
+\code{assessment} for feasibility, thresholds, held-out information and correction
+gating, \code{mismatch_simulation} for mismatch records and metrics, and
+\code{unknown_simulation} for unknown-detection records and metrics. Optional
+\code{diagnostics} are retained only when requested.
 }
 \description{
 Uses leave-one-sample-out or stratified cross-validation shrinkage LDA

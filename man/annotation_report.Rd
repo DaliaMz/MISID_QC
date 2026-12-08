@@ -22,7 +22,7 @@ simulation rates, and exploratory estimated detection errors together.
 }
 \details{
 Internal validation uses simulated errors and is not ground truth or a
-sample-level probability. First-pass agreement is with observed labels.
+sample-level probability. First-pass agreement is with annotated labels.
 Estimated detection errors are exploratory projections, not confidence
 intervals; simulated swaps may not represent real errors or unknown people.
 Margins and unknown scores are plotted on their original scales.

@@ -349,10 +349,10 @@
         unknown_distance <- c(unknown_distance, distances)
         records[[length(records) + 1L]] <- data.frame(
           sample_id = rownames(x)[scored],
-          original_id = y[scored],
+          annotated_id = y[scored],
           simulated_id = wrong[half == h],
           predicted_id = margins$predicted,
-          top_candidate_score = margins$top_score,
+          predicted_id_score = margins$top_score,
           simulated_id_score = margins$observed_score,
           annotation_margin = margins$annotation_margin,
           top_margin = margins$top_margin,

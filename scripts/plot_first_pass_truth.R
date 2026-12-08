@@ -206,7 +206,7 @@ plot_first_pass_truth <- function(result, truth, file = NULL,
   keep <- which(!first$correct | first$held_out | bad)
   if (length(keep)) {
     tab <- first[keep, intersect(
-      c("sample_id", "observed_id", "true_id", "predicted_id",
+      c("sample_id", "annotated_id", "true_id", "predicted_id",
         "truly_misannotated", "held_out", "top_margin", "annotation_margin"),
       names(first)), drop = FALSE]
     tab <- tab[order(-tab$annotation_margin), , drop = FALSE]

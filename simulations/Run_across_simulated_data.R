@@ -168,30 +168,32 @@ all_statuses <- c("insufficient_evidence", "potential_unknown_individual",
 
 score_scenario <- function(r, meta, seconds, detect_unknown) {
   p <- r$predictions
+  d <- r$detailed_prediction_info
   m <- match(p$sample_id, meta$sample)
   bad <- meta$is_misid[m]
   truth <- as.character(meta$label_true[m])
-  low <- isTRUE(r$calibration$low_agreement)
-  flagged <- if (low) rep(FALSE, nrow(p)) else p$suspicious
+  low <- isTRUE(r$assessment$low_agreement)
+  flagged <- if (low) rep(FALSE, nrow(p)) else d$suspicious
   tp <- sum(flagged & bad); fp <- sum(flagged & !bad)
   fn <- sum(!flagged & bad); tn <- sum(!flagged & !bad)
-  held <- r$held_out$sample_ids
+  held <- r$assessment$held_out$sample_ids
   held_bad <- meta$is_misid[match(held, meta$sample)]
-  corr <- !is.na(p$candidate_correction)
-  conf <- !is.na(p$predicted_id_clean)
+  corr <- p$annotation_status == "suspicious_with_candidate_correction"
+  candidate_ids <- ifelse(corr, p$predicted_id, NA_character_)
+  conf <- d$confident_prediction
   sens <- ratio(tp, tp + fn); spec <- ratio(tn, tn + fp)
-  rep_m <- r$performance$misannotation_detection
-  perf <- r$performance
+  rep_m <- r$mismatch_simulation$metrics$misannotation_detection
+  perf <- r$mismatch_simulation$metrics
   det <- rep_m
   corr_v <- perf$correction_validation
-  rec_true <- ratio(sum(p$predicted_id[bad] == truth[bad]), sum(bad))
-  correction_reference <- (bad | p$predicted_id != p$observed_id) &
-    p$top_score_margin >= r$thresholds$correction_margin
+  rec_true <- ratio(sum(d$predicted_id[bad] == truth[bad]), sum(bad))
+  correction_reference <- (bad | d$predicted_id != d$annotated_id) &
+    d$predicted_score_margin >= r$assessment$thresholds$correction_margin
   correction_reference_accuracy <- ratio(
-    sum(p$predicted_id[correction_reference] == truth[correction_reference]),
+    sum(d$predicted_id[correction_reference] == truth[correction_reference]),
     sum(correction_reference)
   )
-  verdict <- r$feasibility$misannotation_detection
+  verdict <- r$assessment$feasibility$misannotation_detection
   true_detection_feasible <- if (!any(bad)) {
     isTRUE(spec >= 0.95)
   } else {
@@ -200,17 +202,17 @@ score_scenario <- function(r, meta, seconds, detect_unknown) {
   st <- table(factor(p$annotation_status, levels = all_statuses))
   out <- data.table(
     status = if (low) "low_agreement" else "ok",
-    n_samples = nrow(p), n_labels = length(unique(p$observed_id)),
+    n_samples = nrow(p), n_labels = length(unique(p$annotated_id)),
     n_misid = sum(bad),
-    swap_rate_target = or_na(r$calibration$mismatch_simulation$rate),
-    swap_rate_actual = or_na(r$calibration$mismatch_simulation$actual_rate),
-    first_pass_agreement = r$calibration$first_pass_agreement,
+    swap_rate_target = or_na(r$mismatch_simulation$summary$target_rate),
+    swap_rate_actual = or_na(r$mismatch_simulation$summary$actual_rate),
+    first_pass_agreement = r$assessment$first_pass$agreement,
     # separation: how well the raw annotation margin ranks real mislabels
-    auroc_annotation_margin = auroc(p$annotation_score_margin, bad),
+    auroc_annotation_margin = auroc(d$annotation_score_margin, bad),
     # correction: among truly mislabelled samples, does a larger top margin rank
     # the predictions that recover the true identity higher?
-    auroc_top_margin = auroc(p$top_score_margin[bad],
-                             p$predicted_id[bad] == truth[bad]),
+    auroc_top_margin = auroc(d$predicted_score_margin[bad],
+                             d$predicted_id[bad] == truth[bad]),
     tp = tp, fp = fp, fn = fn, tn = tn,
     sens_true = sens, spec_true = spec, precision_true = ratio(tp, tp + fp),
     sens_reported = rep_m$sensitivity, spec_reported = rep_m$simulated_specificity,
@@ -221,11 +223,11 @@ score_scenario <- function(r, meta, seconds, detect_unknown) {
     verdict_correct = if (low || verdict %in% c("below_target", "insufficient_evidence")) NA else
       (verdict == "appears_feasible") ==
       true_detection_feasible,
-    recovery_verdict = r$feasibility$identity_recovery,
+    recovery_verdict = r$assessment$feasibility$identity_recovery,
     recovery_verdict_correct = if (low || is.na(correction_reference_accuracy) ||
-                                   r$feasibility$identity_recovery == "insufficient_evidence") NA else
-      (r$feasibility$identity_recovery == "appears_feasible") ==
-        (correction_reference_accuracy >= r$calibration$min_accuracy),
+                                   r$assessment$feasibility$identity_recovery == "insufficient_evidence") NA else
+      (r$assessment$feasibility$identity_recovery == "appears_feasible") ==
+        (correction_reference_accuracy >= r$assessment$settings$min_accuracy),
     # detection benchmark behind the verdict: where sensitivity came from, its
     # in-sample value and spread, and the every-wrong-label diagnostic
     detection_source = or_na(det$source),
@@ -243,23 +245,23 @@ score_scenario <- function(r, meta, seconds, detect_unknown) {
     correction_precision_reported = or_na(corr_v$precision),
     correction_recall_reported = or_na(corr_v$recall),
     correction_precision_gap = or_na(corr_v$precision) -
-      ratio(sum(p$candidate_correction[corr] == truth[corr]), sum(corr)),
+      ratio(sum(candidate_ids[corr] == truth[corr]), sum(corr)),
     correction_recall_gap = or_na(corr_v$recall) -
-      ratio(sum(p$candidate_correction[corr & bad] == truth[corr & bad]), sum(bad)),
+      ratio(sum(candidate_ids[corr & bad] == truth[corr & bad]), sum(bad)),
     n_held = length(held), n_held_misid = sum(held_bad),
     held_precision = ratio(sum(held_bad), length(held)),
     # Held-out samples and their denominators cover all input samples.
     n_samples_input = nrow(meta), n_misid_input = sum(meta$is_misid),
     held_recall = ratio(sum(held_bad), sum(meta$is_misid)),
     n_corrections = sum(corr),
-    correction_accuracy = ratio(sum(p$candidate_correction[corr] == truth[corr]), sum(corr)),
-    correction_recall = ratio(sum(p$candidate_correction[corr & bad] == truth[corr & bad]), sum(bad)),
+    correction_accuracy = ratio(sum(candidate_ids[corr] == truth[corr]), sum(corr)),
+    correction_recall = ratio(sum(candidate_ids[corr & bad] == truth[corr & bad]), sum(bad)),
     prediction_coverage = mean(conf),
-    clean_accuracy_true = ratio(sum(p$predicted_id_clean[conf] == truth[conf]), sum(conf)),
-    raw_accuracy_true = mean(p$predicted_id == truth),
-    margin_threshold = r$thresholds$annotation_margin,
-    correction_threshold = r$thresholds$correction_margin,
-    exclusion_threshold = r$calibration$exclusion_margin_threshold,
+    clean_accuracy_true = ratio(sum(p$predicted_id[conf] == truth[conf]), sum(conf)),
+    raw_accuracy_true = mean(d$predicted_id == truth),
+    margin_threshold = r$assessment$thresholds$annotation_margin,
+    correction_threshold = r$assessment$thresholds$correction_margin,
+    exclusion_threshold = r$assessment$thresholds$exclusion_margin,
     seconds = seconds
   )
   cbind(out, as.data.table(score_unknown(p, meta, detect_unknown)),

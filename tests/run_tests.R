@@ -95,25 +95,27 @@ stopifnot(any(grepl("held-out individuals", progress_messages,
 stopifnot(any(grepl("Estimated detection errors unavailable|Estimated misannotation rate",
                     progress_messages)))
 stopifnot(nrow(result$predictions) == length(ids))
-stopifnot(all(c("potential_unknown_individual", "nearest_class_distance",
-                "unknown_detection_score", "unknown_detection_threshold") %in%
-              names(result$predictions)))
+stopifnot(setequal(names(result$predictions),
+                   c("sample_id", "annotated_id", "annotation_status",
+                     "predicted_id",
+                     if (result$unknown_simulation$status == "appears_feasible")
+                       "potential_unknown_individual" else character())))
+stopifnot(setequal(names(result$detailed_prediction_info),
+                   c("sample_id", "annotated_id", "annotated_id_score",
+                     "annotation_score_margin", "suspicious", "predicted_id",
+                     "predicted_id_score", "predicted_score_margin",
+                     "confident_prediction", "unknown_detection_score",
+                     "identity_scores")))
 stopifnot(!any(result$predictions$annotation_status ==
                  "potential_unknown_individual"))
-stopifnot(isTRUE(all.equal(result$predictions$unknown_detection_score,
-                           result$predictions$nearest_class_distance)))
-stopifnot(isTRUE(all.equal(
-  result$predictions$unknown_detection_threshold,
-  rep(result$thresholds$unknown_distance, nrow(result$predictions))
-)))
-unknown_records <- result$unknown_simulation
-unknown_scores <- result$unknown_simulation_scores
-stopifnot(nrow(unknown_records) == result$performance$unknown_simulation_n,
+unknown_records <- result$unknown_simulation$records
+unknown_scores <- result$unknown_simulation$identity_scores
+stopifnot(nrow(unknown_records) == result$unknown_simulation$n_samples,
           identical(rownames(unknown_scores), unknown_records$sample_id),
-          all(unknown_records$original_id == ids[match(unknown_records$sample_id, samples)]),
-          all(unknown_records$original_id != unknown_records$simulated_id),
+          all(unknown_records$annotated_id == ids[match(unknown_records$sample_id, samples)]),
+          all(unknown_records$annotated_id != unknown_records$simulated_id),
           all(is.na(unknown_scores[cbind(seq_len(nrow(unknown_scores)),
-                                         match(unknown_records$original_id, colnames(unknown_scores)))])),
+                                         match(unknown_records$annotated_id, colnames(unknown_scores)))])),
           all(unknown_records$predicted_id ==
                 colnames(unknown_scores)[max.col(replace(unknown_scores, is.na(unknown_scores), -Inf),
                                                 ties.method = "first")]),
@@ -127,32 +129,36 @@ stopifnot(nrow(unknown_records) == result$performance$unknown_simulation_n,
                              sorted[1] - sorted[2]
                            })))),
           isTRUE(all.equal(unknown_records$annotation_margin,
-                           unknown_records$top_candidate_score -
+                           unknown_records$predicted_id_score -
                              unknown_records$simulated_id_score)),
           identical(unknown_records$potential_unknown_individual,
-                    unknown_records$nearest_class_distance > result$thresholds$unknown_distance))
-stopifnot(identical(dim(result$identity_scores), c(length(ids), 3L)))
+                    unknown_records$nearest_class_distance >
+                      result$assessment$thresholds$unknown_distance))
+stopifnot(identical(dim(result$detailed_prediction_info$identity_scores),
+                    c(length(ids), 3L)))
 stopifnot(identical(result$predictions$sample_id, samples))
 stopifnot(all(c("misannotation_detection", "identity_recovery",
                 "unknown_individual_detection") %in%
-              names(result$feasibility)))
-stopifnot("pairwise_swap_detection" %in% names(result$performance))
-stopifnot(length(result$calibration$margin_threshold) == 1L)
-stopifnot(all(is.na(result$predictions$predicted_id_clean[
-  !result$predictions$confident_prediction])))
-stopifnot(!anyNA(result$predictions$predicted_id))
-stopifnot(!any(!is.na(result$predictions$candidate_correction) &
-                 !result$predictions$confident_prediction))
-stopifnot(is.null(result$calibration$abstain_reason_counts),
-          is.null(result$thresholds$abstain_margin))
-stopifnot(all(is.na(result$predictions$candidate_correction)))
+              names(result$assessment$feasibility)))
+stopifnot("pairwise_swap_detection" %in%
+            names(result$mismatch_simulation$metrics))
+stopifnot(length(result$assessment$thresholds$annotation_margin) == 1L)
+stopifnot(all(is.na(result$predictions$predicted_id[
+  !result$detailed_prediction_info$confident_prediction])))
+stopifnot(!anyNA(result$detailed_prediction_info$predicted_id))
+candidate_status <- result$predictions$annotation_status ==
+  "suspicious_with_candidate_correction"
+stopifnot(!any(candidate_status &
+                 !result$detailed_prediction_info$confident_prediction))
+stopifnot(!any(candidate_status))
 
 # Detection is validated on simulated swaps using in-sample repeat estimates.
 stopifnot(all(c("recovery_accuracy_misannotated",
-                "correction_validation") %in% names(result$performance)))
-stopifnot(identical(result$performance$misannotation_detection$source,
+                "correction_validation") %in%
+              names(result$mismatch_simulation$metrics)))
+stopifnot(identical(result$mismatch_simulation$metrics$misannotation_detection$source,
                     "simulated_swaps_in_sample"))
-stopifnot(result$performance$misannotation_detection$n_repeats_validated <= 3L)
+stopifnot(result$mismatch_simulation$metrics$misannotation_detection$n_repeats_validated <= 3L)
 
 detection_verdict <- SampleAnnotationLikelihood:::.detection_verdict
 stopifnot(
@@ -194,13 +200,14 @@ stopifnot(estimate_errors(rep(FALSE, 100), 0.8, 0.95,
                           "simulated_swaps_in_sample")$status == "unavailable",
           estimate_errors(rep(FALSE, 100), 0.8, 0.95,
                           "all_wrong_identities")$status == "unavailable")
-estimate <- result$performance$estimated_detection_errors
-stopifnot(estimate$n_flagged == sum(result$predictions$suspicious),
-          estimate$source == result$performance$misannotation_detection$source)
+estimate <- result$assessment$estimated_detection_errors
+stopifnot(estimate$n_flagged == sum(result$detailed_prediction_info$suspicious),
+          estimate$source ==
+            result$mismatch_simulation$metrics$misannotation_detection$source)
 if (estimate$status == "available") {
   stopifnot(isTRUE(all.equal(
     estimate$prevalence,
-    (mean(result$predictions$suspicious) - (1 - estimate$specificity)) /
+    (mean(result$detailed_prediction_info$suspicious) - (1 - estimate$specificity)) /
       (estimate$sensitivity + estimate$specificity - 1)
   )))
 }
@@ -242,7 +249,7 @@ stopifnot(identical(
   diagnostic_result$diagnostics$first_pass$sample_id, samples
 ))
 stopifnot(setequal(
-  diagnostic_result$held_out$sample_ids,
+  diagnostic_result$assessment$held_out$sample_ids,
   diagnostic_result$diagnostics$first_pass$sample_id[
     diagnostic_result$diagnostics$first_pass$held_out
   ]
@@ -250,14 +257,14 @@ stopifnot(setequal(
 stopifnot(nrow(diagnostic_result$diagnostics$annotation_threshold) > 0L)
 stopifnot("simulated_unchanged_negative" %in%
             diagnostic_result$diagnostics$annotation_threshold$population,
-          diagnostic_result$performance$misannotation_detection$specificity >= 0.95,
-          diagnostic_result$performance$misannotation_detection$simulated_specificity_in_sample >= 0.95)
+          diagnostic_result$mismatch_simulation$metrics$misannotation_detection$specificity >= 0.95,
+          diagnostic_result$mismatch_simulation$metrics$misannotation_detection$simulated_specificity_in_sample >= 0.95)
 stopifnot(nrow(diagnostic_result$diagnostics$correction$curve) > 0L,
           is.null(diagnostic_result$diagnostics$abstention))
 holdout_reference <- SampleAnnotationLikelihood:::.report_holdout_reference(diagnostic_result)
 stopifnot(isTRUE(all.equal(
   unname(quantile(holdout_reference, 0.025, type = 1)),
-  diagnostic_result$calibration$exclusion_margin_threshold
+  diagnostic_result$assessment$thresholds$exclusion_margin
 )))
 
 recovery_curves <- SampleAnnotationLikelihood:::.report_recovery_curves(
@@ -278,20 +285,20 @@ stopifnot(all(SampleAnnotationLikelihood:::.report_recovery_curves(unchanged)$gr
                 "All simulated samples"))
 
 summary_fixture <- diagnostic_result
-summary_fixture$thresholds$annotation_margin <- 1
-summary_fixture$thresholds$target_specificity <- 0.995
-summary_fixture$mismatch_simulation <- data.frame(
+summary_fixture$assessment$thresholds$annotation_margin <- 1
+summary_fixture$assessment$thresholds$target_specificity <- 0.995
+summary_fixture$mismatch_simulation$records <- data.frame(
   annotation_margin = c(2, 0, 0, 1, 2),
   actually_misannotated = c(TRUE, TRUE, FALSE, FALSE, FALSE)
 )
 summary_fixture$diagnostics$annotation_threshold <- data.frame(
   population = c("reference_negative", "reference_negative"), margin = c(0, 1)
 )
-summary_fixture$performance$misannotation_detection$sensitivity <- 0.907
-summary_fixture$performance$misannotation_detection$simulated_specificity <- 0.994
-summary_fixture$performance$misannotation_detection$source <- "simulated_swaps_in_sample"
-summary_fixture$performance$misannotation_detection$n_repeats_validated <- 3L
-summary_fixture$performance$estimated_detection_errors <- estimate_errors(
+summary_fixture$mismatch_simulation$metrics$misannotation_detection$sensitivity <- 0.907
+summary_fixture$mismatch_simulation$metrics$misannotation_detection$simulated_specificity <- 0.994
+summary_fixture$mismatch_simulation$metrics$misannotation_detection$source <- "simulated_swaps_in_sample"
+summary_fixture$mismatch_simulation$metrics$misannotation_detection$n_repeats_validated <- 3L
+summary_fixture$assessment$estimated_detection_errors <- estimate_errors(
   c(rep(TRUE, 12), rep(FALSE, 88)), 0.8, 0.95, "simulated_swaps_in_sample"
 )
 summary_lines <- SampleAnnotationLikelihood:::.report_detection_summary(summary_fixture)
@@ -305,7 +312,7 @@ stopifnot(any(grepl("sensitivity 80%; specificity 99.50%", summary_lines, fixed 
           any(grepl("Projected false positives:", summary_lines, fixed = TRUE)),
           any(grepl("Projected missed misannotations:", summary_lines, fixed = TRUE)),
           any(grepl("not confidence intervals", summary_lines, fixed = TRUE)))
-summary_fixture$performance$misannotation_detection$source <- "simulated_swaps_in_sample"
+summary_fixture$mismatch_simulation$metrics$misannotation_detection$source <- "simulated_swaps_in_sample"
 
 report_file <- tempfile(fileext = ".pdf")
 stopifnot(identical(annotation_report(diagnostic_result, report_file), report_file))
@@ -316,7 +323,7 @@ annotation_report(no_feasibility, report_file)
 stopifnot(file.exists(report_file), file.info(report_file)$size > 0)
 unlink(report_file)
 older_result <- no_feasibility
-older_result$performance$estimated_detection_errors <- NULL
+older_result$assessment$estimated_detection_errors <- NULL
 report_file <- tempfile(fileext = ".pdf")
 annotation_report(older_result, report_file)
 stopifnot(file.exists(report_file), file.info(report_file)$size > 0)
@@ -325,24 +332,26 @@ unknown_off <- check_annotations(
   expression, metadata, "sample", "individual", progress = FALSE,
   detect_unknown = FALSE, diagnostics = TRUE
 )
-stopifnot(is.null(unknown_off$unknown_simulation),
-          is.null(unknown_off$unknown_simulation_scores),
-          all(is.na(unknown_off$predictions$potential_unknown_individual)))
+stopifnot(identical(unknown_off$unknown_simulation$status, "not_assessed"),
+          isFALSE(unknown_off$unknown_simulation$enabled),
+          is.null(unknown_off$unknown_simulation$records),
+          is.null(unknown_off$unknown_simulation$identity_scores),
+          !"potential_unknown_individual" %in% names(unknown_off$predictions))
 set.seed(73)
 unknown_nearest <- check_annotations(
   expression, metadata, "sample", "individual", progress = FALSE,
   diagnostics = TRUE, mismatch_rate = 0.1
 )
-if (unknown_nearest$feasibility$unknown_individual_detection == "appears_feasible") {
+if (unknown_nearest$assessment$feasibility$unknown_individual_detection == "appears_feasible") {
   stopifnot(identical(
-    unknown_nearest$unknown_simulation$potential_unknown_individual,
-    unknown_nearest$unknown_simulation$nearest_class_distance >
-      unknown_nearest$thresholds$unknown_distance
+    unknown_nearest$unknown_simulation$records$potential_unknown_individual,
+    unknown_nearest$unknown_simulation$records$nearest_class_distance >
+      unknown_nearest$assessment$thresholds$unknown_distance
   ))
 } else {
-  stopifnot(is.na(unknown_nearest$thresholds$unknown_distance),
-            all(is.na(unknown_nearest$predictions$potential_unknown_individual)),
-            all(is.na(unknown_nearest$unknown_simulation$potential_unknown_individual)))
+  stopifnot(is.na(unknown_nearest$assessment$thresholds$unknown_distance),
+            !"potential_unknown_individual" %in% names(unknown_nearest$predictions),
+            all(is.na(unknown_nearest$unknown_simulation$records$potential_unknown_individual)))
 }
 set.seed(74)
 grouped_validation <- SampleAnnotationLikelihood:::.unknown_validation(
@@ -355,7 +364,7 @@ stopifnot(nrow(grouped_records) == grouped_validation$n,
           identical(rownames(grouped_scores), grouped_records$sample_id),
           all(vapply(split(seq_len(nrow(grouped_records)), grouped_records$holdout_group),
                      function(i) {
-                       held_classes <- unique(grouped_records$original_id[i])
+                       held_classes <- unique(grouped_records$annotated_id[i])
                        all(is.na(grouped_scores[i, held_classes, drop = FALSE])) &&
                          all(!grouped_records$simulated_id[i] %in% held_classes)
                      }, logical(1))))
@@ -363,9 +372,11 @@ no_unknown <- check_annotations(
   expression[, ids != "donor_c"], metadata[metadata$individual != "donor_c", ],
   "sample", "individual", progress = FALSE, mismatch_rate = 0.1
 )
-stopifnot(is.null(no_unknown$unknown_simulation),
-          is.null(no_unknown$unknown_simulation_scores),
-          no_unknown$performance$unknown_simulation_n == 0L)
+stopifnot(identical(no_unknown$unknown_simulation$status,
+                    "insufficient_evidence"),
+          is.null(no_unknown$unknown_simulation$records),
+          is.null(no_unknown$unknown_simulation$identity_scores),
+          no_unknown$unknown_simulation$n_samples == 0L)
 report_file <- tempfile(fileext = ".pdf")
 annotation_report(unknown_off, report_file)
 stopifnot(file.exists(report_file), file.info(report_file)$size > 0)
@@ -404,8 +415,9 @@ withCallingHandlers(
 )
 stopifnot(any(grepl("stratified 3-fold CV", cv_progress_messages)))
 stopifnot(any(grepl("Cross-validation folds: 3/3", cv_progress_messages)))
-stopifnot(identical(dim(cv_result$identity_scores), c(length(ids), 3L)))
-stopifnot(all(is.finite(cv_result$identity_scores)))
+stopifnot(identical(dim(cv_result$detailed_prediction_info$identity_scores),
+                    c(length(ids), 3L)))
+stopifnot(all(is.finite(cv_result$detailed_prediction_info$identity_scores)))
 stopifnot(inherits(
   try(check_annotations(expression, metadata, "sample", "individual",
                          cv_folds = 5L), silent = TRUE),
@@ -420,8 +432,8 @@ stopifnot(inherits(
   "try-error"
 ))
 
-stopifnot(result$calibration$mismatch_simulation$repeats == 3L)
-stopifnot(result$calibration$mismatch_simulation$rate == 0.1)
+stopifnot(result$mismatch_simulation$summary$repeats == 3L)
+stopifnot(result$mismatch_simulation$summary$target_rate == 0.1)
 for (disabled_rate in list(0, NULL)) {
   stopifnot(inherits(
     try(check_annotations(
@@ -436,12 +448,12 @@ held_zero <- check_annotations(
   expression, metadata, "sample", "individual", progress = FALSE,
   mismatch_rate = "held_out", mismatch_repeats = 1, detect_unknown = FALSE
 )
-stopifnot(held_zero$held_out$n_confidently_misassigned == 0L,
-          held_zero$calibration$mismatch_simulation$rate == 0,
-          held_zero$calibration$mismatch_simulation$rate_mode == "held_out",
-          sum(held_zero$mismatch_simulation$actually_misannotated) == 2L,
-          held_zero$calibration$mismatch_simulation$actual_rate ==
-            mean(held_zero$mismatch_simulation$actually_misannotated))
+stopifnot(held_zero$assessment$held_out$n_confidently_misassigned == 0L,
+          held_zero$mismatch_simulation$summary$target_rate == 0,
+          held_zero$mismatch_simulation$summary$rate_mode == "held_out",
+          sum(held_zero$mismatch_simulation$records$actually_misannotated) == 2L,
+          held_zero$mismatch_simulation$summary$actual_rate ==
+            mean(held_zero$mismatch_simulation$records$actually_misannotated))
 for (invalid in list("invalid", NA_character_, -0.1, 1.1, NA_real_,
                      c(0.1, 0.2), numeric())) {
   stopifnot(inherits(try(
@@ -451,7 +463,7 @@ for (invalid in list("invalid", NA_character_, -0.1, 1.1, NA_real_,
 }
 single <- check_annotations(expression, metadata, "sample", "individual",
                             progress = FALSE, mismatch_repeats = 1L)
-stopifnot(single$calibration$mismatch_simulation$repeats == 1L)
+stopifnot(single$mismatch_simulation$summary$repeats == 1L)
 stopifnot(inherits(
   try(check_annotations(expression, metadata, "sample", "individual",
                         progress = FALSE, mismatch_repeats = 0),
@@ -485,7 +497,7 @@ boundary <- suppressWarnings(check_annotations(
   boundary_expr, boundary_meta, "sample", "individual", progress = FALSE,
   mismatch_rate = 0.1, detect_unknown = FALSE
 ))
-stopifnot(boundary$calibration$first_pass_agreement == 0.6)
+stopifnot(boundary$assessment$first_pass$agreement == 0.6)
 warning_at_boundary <- tryCatch(
   check_annotations(boundary_expr, boundary_meta, "sample", "individual",
                     progress = FALSE, mismatch_rate = 0.1, detect_unknown = FALSE),
@@ -523,36 +535,36 @@ held_result <- check_annotations(
   "individual", cv_folds = NULL, min_agreement = 0, progress = FALSE,
   mismatch_repeats = 2, margin_coverage = 0, detect_unknown = FALSE
 )
-selected <- with(held_result$mismatch_simulation,
+sim_records <- held_result$mismatch_simulation$records
+selected <- with(sim_records,
                  actually_misannotated | simulated_id != predicted_id)
 retained <- selected &
-  held_result$mismatch_simulation$top_margin >= held_result$thresholds$correction_margin
-correction_calibration <- held_result$calibration$correction_margin
+  sim_records$top_margin >= held_result$assessment$thresholds$correction_margin
+correction_calibration <- held_result$assessment$correction_gate
 stopifnot(correction_calibration$n_eligible == sum(selected),
           correction_calibration$n_retained == sum(retained))
 if (any(retained)) {
   stopifnot(correction_calibration$accuracy ==
-              mean(held_result$mismatch_simulation$agreement_real[retained]),
-            correction_calibration$accuracy >= held_result$calibration$min_accuracy)
+              mean(sim_records$agreement_real[retained]),
+            correction_calibration$accuracy >= held_result$assessment$settings$min_accuracy)
 }
-stopifnot(!is.null(held_result$correction_gate),
-          identical(held_result$correction_gate$n_retained_required, 20L),
-          held_result$calibration$correction_gate$status ==
-            held_result$correction_gate$status)
-stopifnot(all(held_result$predictions$top_score_margin[
-  !is.na(held_result$predictions$candidate_correction)] >=
-    held_result$thresholds$correction_margin))
-sim <- held_result$mismatch_simulation
-proposed <- sim$annotation_margin > held_result$thresholds$annotation_margin &
-  sim$top_margin >= held_result$thresholds$correction_margin &
+stopifnot(!is.null(held_result$assessment$correction_gate),
+          identical(held_result$assessment$correction_gate$n_retained_required, 20L))
+candidate_status <- held_result$predictions$annotation_status ==
+  "suspicious_with_candidate_correction"
+stopifnot(all(held_result$detailed_prediction_info$predicted_score_margin[
+  candidate_status] >= held_result$assessment$thresholds$correction_margin))
+sim <- sim_records
+proposed <- sim$annotation_margin > held_result$assessment$thresholds$annotation_margin &
+  sim$top_margin >= held_result$assessment$thresholds$correction_margin &
   sim$simulated_id != sim$predicted_id
-stopifnot(held_result$performance$correction_validation$n_proposed == sum(proposed))
+stopifnot(held_result$mismatch_simulation$metrics$correction_validation$n_proposed == sum(proposed))
 if (any(proposed)) {
-  stopifnot(held_result$performance$correction_validation$precision ==
+  stopifnot(held_result$mismatch_simulation$metrics$correction_validation$precision ==
               mean(sim$agreement_real[proposed]))
 }
-stopifnot(held_result$feasibility$identity_recovery ==
-            switch(held_result$correction_gate$status,
+stopifnot(held_result$assessment$feasibility$identity_recovery ==
+            switch(held_result$assessment$correction_gate$status,
                    supported = "appears_feasible",
                    insufficient_evidence = "insufficient_evidence",
                    unreliable = "unreliable"))
@@ -572,28 +584,34 @@ unknown_gated <- check_annotations(
   min_correction_samples = 1L, correction_repeat_tolerance = 1
 )
 up <- unknown_gated$predictions
-stopifnot(unknown_gated$feasibility$identity_recovery == "appears_feasible",
+stopifnot(unknown_gated$assessment$feasibility$identity_recovery == "appears_feasible",
           all(up$potential_unknown_individual %in% c(TRUE, FALSE, NA)))
-if (unknown_gated$feasibility$unknown_individual_detection == "appears_feasible") {
+if (unknown_gated$assessment$feasibility$unknown_individual_detection == "appears_feasible") {
   stopifnot(all(up$potential_unknown_individual %in% c(TRUE, FALSE)))
 } else {
   stopifnot(all(is.na(up$potential_unknown_individual)),
-            is.na(unknown_gated$thresholds$unknown_distance))
+            is.na(unknown_gated$assessment$thresholds$unknown_distance))
 }
-expected_candidates <- up$suspicious & up$confident_prediction &
-  up$predicted_id != up$observed_id &
-  unknown_gated$correction_gate$status == "supported"
-stopifnot(identical(!is.na(up$candidate_correction), expected_candidates))
+expected_candidates <- unknown_gated$detailed_prediction_info$suspicious &
+  unknown_gated$detailed_prediction_info$confident_prediction &
+  up$predicted_id != up$annotated_id &
+  unknown_gated$assessment$correction_gate$status == "supported"
+candidate_status <- up$annotation_status ==
+  "suspicious_with_candidate_correction"
+stopifnot(identical(candidate_status, expected_candidates))
 hp <- held_result$predictions
-expected_candidates <- hp$suspicious & hp$confident_prediction &
-  hp$predicted_id != hp$observed_id &
-  held_result$correction_gate$status == "supported"
-stopifnot(identical(!is.na(hp$candidate_correction), expected_candidates))
-usim <- unknown_gated$mismatch_simulation
-mad_proposed <- usim$annotation_margin > unknown_gated$thresholds$annotation_margin &
-  usim$top_margin >= unknown_gated$thresholds$correction_margin &
+expected_candidates <- held_result$detailed_prediction_info$suspicious &
+  held_result$detailed_prediction_info$confident_prediction &
+  hp$predicted_id != hp$annotated_id &
+  held_result$assessment$correction_gate$status == "supported"
+candidate_status <- hp$annotation_status ==
+  "suspicious_with_candidate_correction"
+stopifnot(identical(candidate_status, expected_candidates))
+usim <- unknown_gated$mismatch_simulation$records
+mad_proposed <- usim$annotation_margin > unknown_gated$assessment$thresholds$annotation_margin &
+  usim$top_margin >= unknown_gated$assessment$thresholds$correction_margin &
   usim$simulated_id != usim$predicted_id
-stopifnot(unknown_gated$performance$correction_validation$n_proposed ==
+stopifnot(unknown_gated$mismatch_simulation$metrics$correction_validation$n_proposed ==
             sum(mad_proposed))
 dp <- held_result$predictions
 set.seed(4)
@@ -603,11 +621,11 @@ held_rate_result <- check_annotations(
   mismatch_repeats = 2, margin_coverage = 0, detect_unknown = FALSE,
   mismatch_rate = "held_out"
 )
-held_rate <- held_rate_result$held_out$fraction
+held_rate <- held_rate_result$assessment$held_out$fraction
 stopifnot(held_rate > 0,
-          held_rate_result$calibration$mismatch_simulation$rate == held_rate,
-          held_rate_result$calibration$mismatch_simulation$actual_rate ==
-            mean(held_rate_result$mismatch_simulation$actually_misannotated))
+          held_rate_result$mismatch_simulation$summary$target_rate == held_rate,
+          held_rate_result$mismatch_simulation$summary$actual_rate ==
+            mean(held_rate_result$mismatch_simulation$records$actually_misannotated))
 set.seed(4)
 fixed_rate_result <- check_annotations(
   X, data.frame(sample = colnames(X), individual = obs_ids), "sample",
@@ -615,31 +633,33 @@ fixed_rate_result <- check_annotations(
   mismatch_repeats = 2, margin_coverage = 0, detect_unknown = FALSE,
   mismatch_rate = held_rate
 )
-stopifnot(identical(held_rate_result$mismatch_simulation,
-                    fixed_rate_result$mismatch_simulation))
+stopifnot(identical(held_rate_result$mismatch_simulation$records,
+                    fixed_rate_result$mismatch_simulation$records))
 stopifnot(identical(dp$sample_id, colnames(X)))
 stopifnot(!("refit_clean" %in% names(formals(check_annotations))))
 stopifnot(!("covariate_col" %in% names(formals(check_annotations))))
-stopifnot(!"covariate_adjustment" %in% names(result))
-stopifnot(!"dropped_individuals" %in% names(result$calibration))
-stopifnot(!"excluded_from_refit" %in% names(result$predictions),
-          !"annotation_correctness_probability" %in% names(result$predictions))
-stopifnot(all(c("nearest_class_distance", "unknown_detection_score",
-                "unknown_detection_threshold") %in% names(dp)))
+stopifnot(setequal(names(result),
+                   c("predictions", "detailed_prediction_info",
+                     "assessment", "mismatch_simulation",
+                     "unknown_simulation")))
+detail <- held_result$detailed_prediction_info
 stopifnot(
-          length(held_result$held_out$sample_ids) > 0L,
-          any(dp$confidently_misassigned & !dp$suspicious),
-          any(dp$confidently_misassigned & dp$suspicious),
-          identical(dp$suspicious,
-                    dp$annotation_score_margin > held_result$thresholds$annotation_margin))
-clean_counts <- table(dp$observed_id[!dp$confidently_misassigned])
-simulation_ids <- dp$sample_id[!dp$confidently_misassigned &
-                                dp$observed_id %in% names(clean_counts)[clean_counts >= 2L]]
-stopifnot(all(vapply(split(held_result$mismatch_simulation$sample_id,
-                           held_result$mismatch_simulation$repeat_id),
+          length(held_result$assessment$held_out$sample_ids) > 0L,
+          all(detail$sample_id == dp$sample_id),
+          identical(detail$suspicious,
+                    detail$annotation_score_margin >
+                      held_result$assessment$thresholds$annotation_margin))
+clean_counts <- table(detail$annotated_id[
+  !detail$sample_id %in% held_result$assessment$held_out$sample_ids])
+simulation_ids <- detail$sample_id[
+  !detail$sample_id %in% held_result$assessment$held_out$sample_ids &
+    detail$annotated_id %in% names(clean_counts)[clean_counts >= 2L]]
+miss_records <- held_result$mismatch_simulation$records
+stopifnot(all(vapply(split(miss_records$sample_id,
+                           miss_records$repeat_id),
                      function(ids) setequal(ids, simulation_ids), logical(1))))
-metrics <- held_result$performance$misannotation_detection
-stopifnot(identical(held_result$feasibility$misannotation_detection,
+metrics <- held_result$mismatch_simulation$metrics$misannotation_detection
+stopifnot(identical(held_result$assessment$feasibility$misannotation_detection,
                     if (metrics$sensitivity >= 0.8 &&
                         metrics$simulated_specificity >= 0.95) {
                       "appears_feasible"
@@ -653,7 +673,7 @@ single_held <- check_annotations(
   "individual", min_agreement = 0, progress = FALSE, mismatch_repeats = 1,
   margin_coverage = 0, detect_unknown = FALSE
 )
-single_metrics <- single_held$performance$misannotation_detection
+single_metrics <- single_held$mismatch_simulation$metrics$misannotation_detection
 stopifnot(identical(single_metrics$source, "simulated_swaps_in_sample"),
           identical(single_metrics$simulated_specificity,
                     single_metrics$simulated_specificity_in_sample))

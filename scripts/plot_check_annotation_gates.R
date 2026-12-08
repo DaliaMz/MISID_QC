@@ -120,7 +120,7 @@ plot_check_annotation_gates <- function(result, file = NULL) {
                        border = "white")
       }
     }
-    add_threshold(result$thresholds$annotation_margin,
+    add_threshold(result$assessment$thresholds$annotation_margin,
                   paste("Selected from", diagnostics$annotation_threshold_source))
     graphics::legend(
       "topright", legend = names(finite_groups),
@@ -153,7 +153,7 @@ plot_check_annotation_gates <- function(result, file = NULL) {
     graphics::text(0.5, 0.5, "No coverage data")
   }
 
-  unknown <- diagnostics$unknown
+  unknown <- result$unknown_simulation
   graphics::par(mfrow = c(1, 1))
   known <- unknown$known_values[is.finite(unknown$known_values)]
   strangers <- unknown$simulated_unknown_values[
@@ -200,9 +200,8 @@ plot_check_annotation_gates <- function(result, file = NULL) {
     graphics::text(0.5, 0.5, "Unknown-individual gate not assessed")
   }
 
-  performance <- gate$performance
-  misannotation <- performance$misannotation_detection
-  feasibility <- gate$feasibility
+  misannotation <- result$mismatch_simulation$metrics$misannotation_detection
+  feasibility <- result$assessment$feasibility
   detection_status <- if (is.null(feasibility)) "not assessed" else
     feasibility$misannotation_detection
   recovery_status <- if (is.null(feasibility)) "not assessed" else
@@ -229,8 +228,8 @@ plot_check_annotation_gates <- function(result, file = NULL) {
   )
 
   recovery <- c(
-    Overall = performance$identity_recovery_accuracy,
-    `Filtered at cutoff` = result$calibration$correction_margin$accuracy
+    Overall = result$mismatch_simulation$metrics$identity_recovery_accuracy,
+    `Filtered at cutoff` = result$assessment$correction_gate$accuracy
   )
   graphics::plot(
     c(0, 1), c(0, 1), type = "n", xlim = c(0.5, 2.5), ylim = c(0, 1),
@@ -238,7 +237,7 @@ plot_check_annotation_gates <- function(result, file = NULL) {
     main = paste("Identity recovery", recovery_status)
   )
   graphics::axis(1, at = 1:2, labels = names(recovery))
-  graphics::abline(h = result$calibration$min_accuracy, col = "firebrick", lty = 2)
+  graphics::abline(h = result$assessment$settings$min_accuracy, col = "firebrick", lty = 2)
   for (i in which(is.finite(recovery))) {
     graphics::segments(i, 0, i, recovery[[i]], lwd = 8, col = "steelblue")
   }
@@ -249,7 +248,7 @@ plot_check_annotation_gates <- function(result, file = NULL) {
     c(0, 1), c(0, 1), type = "n", xlim = c(0.5, 1.5), ylim = c(0, 1),
     xaxt = "n", xlab = "", ylab = "Sensitivity",
     main = paste("Unknown detection", unknown_status,
-                 sprintf("(n = %d)", performance$unknown_simulation_n))
+                 sprintf("(n = %d)", result$unknown_simulation$n_samples))
   )
   graphics::axis(1, at = 1, labels = "Simulated strangers")
   graphics::abline(h = 0.8, col = "firebrick", lty = 2)
@@ -257,7 +256,7 @@ plot_check_annotation_gates <- function(result, file = NULL) {
     graphics::segments(1, 0, 1, unknown_sensitivity,
                        lwd = 8, col = "steelblue")
   }
-  pairwise <- performance$pairwise_swap_detection
+  pairwise <- result$mismatch_simulation$metrics$pairwise_swap_detection
   graphics::plot(
     c(0, 1), c(0, 1), type = "n", xlim = c(0.5, 2.5), ylim = c(0, 1),
     xaxt = "n", xlab = "", ylab = "Rate",

@@ -8,7 +8,7 @@ probability calibration, and dataset-specific feasibility assessment.
 
 The package accepts transformed expression data as a numeric matrix with
 features in rows and sample identifiers in columns. Metadata must include one
-row per sample and the observed individual identifier. Sample identifiers are
+row per sample and the annotated individual identifier. Sample identifiers are
 matched exactly; each individual needs at least two samples.
 
 ```r
@@ -20,20 +20,21 @@ results <- SampleAnnotationLikelihood::check_annotations(
 )
 
 results$predictions
-results$identity_scores
-results$performance
-results$feasibility
+results$detailed_prediction_info
+results$assessment
+results$mismatch_simulation
+results$unknown_simulation
 ```
 
 The initial implementation uses leave-one-sample-out shrinkage LDA and raw
-score margins (top versus second, and top versus observed label). First-pass agreement
+score margins (top versus second, and top versus annotated label). First-pass agreement
 below 75% triggers a warning. The run stops if first-pass agreement is below
 `min_agreement` (default 60%); set it to `0` to disable the gate when studying
 low-agreement simulations. The former `stop_on_low_agreement` argument has
 been removed. Confidently
 misassigned samples are held out of the calibration reference set, but the
 models are not refit. A sample is confidently misassigned when its prediction
-disagrees with its label and its annotation margin (top versus observed label)
+disagrees with its label and its annotation margin (top versus annotated label)
 exceeds the `margin_coverage` quantile (default 0.025) of reference margins
 from correctly predicted samples. The holdout reference pools
 top-minus-each-alternative margins. The label-swap simulation applies the same rule.
@@ -49,10 +50,10 @@ are **not** annotation-correctness probabilities: no absolute probability
 that a sample is correctly annotated is reported because the true error
 prevalence is unknown. Internal artificial relabeling and leave-one-individual-
 out experiments provide exploratory, dataset-specific performance summaries.
-`results$unknown_simulation` contains the held-out-individual sample records,
+`results$unknown_simulation$records` contains the held-out-individual sample records,
 including their original and randomly assigned labels, predictions, margins,
 nearest-class distances, and unknown flags. The corresponding raw LDA scores
-are in `results$unknown_simulation_scores`, in the same row order; held-out
+are in `results$unknown_simulation$identity_scores`, in the same row order; held-out
 classes have `NA` scores. Both are `NULL` when unknown detection is disabled
 or no held-out-individual samples can be simulated. The scores come from
 different models and are intended for class comparisons within each sample.
@@ -94,7 +95,7 @@ Other summaries use the same out-of-fold predictions for threshold selection and
 performance, so they are not independent estimates and should not be used as
 confirmed error rates. `annotation_status` is descriptive (flag, confidence,
 agreement) and is not overwritten by feasibility, which is reported separately
-in `results$feasibility`. All samples, including held-out samples, are
+in `results$assessment$feasibility`. All samples, including held-out samples, are
 `suspicious` only when their annotation margin exceeds the calibrated cutoff.
 Every input sample has a row in `predictions`.
 The status values are `no_evidence_of_incorrect_annotation`,
@@ -112,7 +113,7 @@ proposed corrections. Candidate corrections are enabled only by
 cutoff, pooled accuracy at least `min_accuracy`, and every repeat accuracy no
 more than `correction_repeat_tolerance` (default 5 percentage points) below the
 target. The gate result records the threshold, counts, coverage, accuracy,
-repeat range, and reason. `predicted_id_clean`
+repeat range, and reason. `predictions$predicted_id`
 returns agreeing predictions and disagreements at or above the correction cutoff,
 even for potential unknown samples. Candidate corrections additionally require a
 suspicious flag. Unknown detection does not block annotation statuses or candidate

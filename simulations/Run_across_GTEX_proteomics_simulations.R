@@ -167,51 +167,53 @@ slice_expression <- function(samples, n_features) {
 
 score_scenario <- function(result, meta, seconds, detect_unknown) {
   p <- result$predictions
+  d <- result$detailed_prediction_info
   m <- match(p$sample_id, meta$sample)
   bad <- meta$is_misid[m]
   truth <- as.character(meta$label_true[m])
-  flagged <- p$suspicious
-  corr <- !is.na(p$candidate_correction)
-  conf <- !is.na(p$predicted_id_clean)
+  flagged <- d$suspicious
+  corr <- p$annotation_status == "suspicious_with_candidate_correction"
+  candidate_ids <- ifelse(corr, p$predicted_id, NA_character_)
+  conf <- d$confident_prediction
   tp <- sum(flagged & bad); fp <- sum(flagged & !bad)
   fn <- sum(!flagged & bad); tn <- sum(!flagged & !bad)
-  rep_m <- result$performance$misannotation_detection
-  corr_v <- result$performance$correction_validation
+  rep_m <- result$mismatch_simulation$metrics$misannotation_detection
+  corr_v <- result$mismatch_simulation$metrics$correction_validation
   data.table(
     status = "ok",
     n_samples = nrow(p),
-    n_labels = uniqueN(p$observed_id),
+    n_labels = uniqueN(p$annotated_id),
     n_misid = sum(bad),
     tp = tp, fp = fp, fn = fn, tn = tn,
     sens_true = ratio(tp, tp + fn),
     spec_true = ratio(tn, tn + fp),
     precision_true = ratio(tp, tp + fp),
-    auroc_annotation_margin = auroc(p$top_vs_observed_score_margin, bad),
+    auroc_annotation_margin = auroc(d$annotation_score_margin, bad),
     sens_reported = rep_m$sensitivity,
     spec_reported = rep_m$simulated_specificity,
     n_corrections = sum(corr),
     correction_accuracy = ratio(
-      sum(p$candidate_correction[corr] == truth[corr]), sum(corr)
+      sum(candidate_ids[corr] == truth[corr]), sum(corr)
     ),
     correction_recall = ratio(
-      sum(p$candidate_correction[corr & bad] == truth[corr & bad]), sum(bad)
+      sum(candidate_ids[corr & bad] == truth[corr & bad]), sum(bad)
     ),
     n_corrections_reported = or_na(corr_v$n_proposed),
     correction_precision_reported = or_na(corr_v$precision),
     correction_recall_reported = or_na(corr_v$recall),
     prediction_coverage = mean(conf),
     clean_accuracy_true = ratio(
-      sum(p$predicted_id_clean[conf] == truth[conf]), sum(conf)
+      sum(p$predicted_id[conf] == truth[conf]), sum(conf)
     ),
-    raw_accuracy_true = mean(p$predicted_id == truth),
-    correction_threshold = result$thresholds$correction_margin,
-    margin_threshold = result$thresholds$annotation_margin,
-    first_pass_agreement = result$calibration$first_pass_agreement,
-    feasibility_misannotation = if (is.null(result$feasibility)) NA_character_
-      else result$feasibility$misannotation_detection,
-    feasibility_recovery = if (is.null(result$feasibility)) NA_character_
-      else result$feasibility$identity_recovery,
-    correction_gate_status = result$correction_gate$status,
+    raw_accuracy_true = mean(d$predicted_id == truth),
+    correction_threshold = result$assessment$thresholds$correction_margin,
+    margin_threshold = result$assessment$thresholds$annotation_margin,
+    first_pass_agreement = result$assessment$first_pass$agreement,
+    feasibility_misannotation = if (is.null(result$assessment$feasibility)) NA_character_
+      else result$assessment$feasibility$misannotation_detection,
+    feasibility_recovery = if (is.null(result$assessment$feasibility)) NA_character_
+      else result$assessment$feasibility$identity_recovery,
+    correction_gate_status = result$assessment$correction_gate$status,
     seconds = seconds
   )
 }

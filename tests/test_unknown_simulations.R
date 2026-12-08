@@ -64,7 +64,7 @@ result <- suppressWarnings(synthetic$check_annotations(
   mismatch_rate = 0.1, detect_unknown = TRUE
 ))
 stopifnot(nrow(result$predictions) == nrow(generated$meta),
-          !is.null(result$performance$unknown_individual_detection))
+          !is.null(result$unknown_simulation$metrics))
 set.seed(42)
 candidate <- synthetic$check_annotations(
   t(generated$X), as.data.frame(generated$meta), "sample", "label_observed",

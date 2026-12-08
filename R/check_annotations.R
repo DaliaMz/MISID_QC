@@ -7,16 +7,16 @@
 #' features and does not normalize or select features.
 #'
 #' Evidence is expressed as margins between raw shrinkage-LDA scores: the
-#' top-versus-second margin and the annotation margin (top versus observed
+#' top-versus-second margin and the annotation margin (top versus annotated
 #' label). No probabilities are produced. Annotation margins are not
-#' probabilities that an observed annotation is correct. The function therefore
+#' probabilities that an annotated identity is correct. The function therefore
 #' therefore does not identify a real-data annotation-error prevalence.
 #'
 #' @param expr Numeric expression matrix, features by samples, with unique
 #'   sample names in `colnames(expr)`.
-#' @param metadata Data frame containing sample and observed identity columns.
+#' @param metadata Data frame containing sample and annotated identity columns.
 #' @param sample_col Name of the sample identifier column.
-#' @param id_col Name of the observed individual identifier column.
+#' @param id_col Name of the annotated individual identifier column.
 #' @param shrinkage Shrinkage fraction for the diagonal covariance target.
 #' @param target_specificity Minimum specificity for each of the reference
 #'   and unchanged simulated samples when selecting the annotation threshold.
@@ -51,9 +51,9 @@
 #' @param min_accuracy Target agreement for selecting the correction cutoff.
 #'   The reference includes simulated swaps and unchanged samples whose
 #'   predicted identity differs from their simulated label. Agreeing predictions
-#'   are returned in `predicted_id_clean`; disagreements are returned there
+#'   are returned in clean `predictions$predicted_id`; disagreements are returned there
 #'   only at or above the correction cutoff. Without a usable cutoff,
-#'   disagreements have `predicted_id_clean = NA`. `predicted_id` always
+#'   disagreements have `predictions$predicted_id = NA`. The detailed table always
 #'   retains the raw prediction.
 #' @param min_correction_samples Minimum number of eligible simulated rows
 #'   retained at the correction cutoff before candidate corrections are enabled.
@@ -77,29 +77,28 @@
 #'   and `cv_folds` is set, individuals are removed in `cv_folds` groups
 #'   instead, so far fewer models are fit, at the cost of slightly optimistic
 #'   (too large) unknown distances. It also affects the unknown cutoff.
-#' @return A list with sample-level `predictions`, raw `identity_scores`,
-#'   `performance`, `calibration`,
-#'   `correction_gate`,
-#'   `mismatch_simulation`, `unknown_simulation`,
-#'   `unknown_simulation_scores`, `held_out` (count, fraction and IDs of samples held out as
-#'   confidently misassigned, from the first pass), `feasibility`, and
-#'   `thresholds` components. `predictions$potential_unknown_individual` is a
-#'   separate flag, not an `annotation_status` value. It is `NA` when unknown
-#'   detection is disabled or does not have enough evidence. Predictions also include
-#'   the nearest-class distance and the unknown-detection score and threshold.
-#'   `predictions$annotation_status` is descriptive (flag, confidence,
-#'   agreement) and does not depend on `feasibility`.
+#' @return A list with five public sections:
+#'   `predictions` (minimal one-row-per-sample outcomes),
+#'   `detailed_prediction_info` (scores, margins, confidence, and raw identity
+#'   scores), `assessment` (feasibility, thresholds, held-out counts, gate, and
+#'   estimated errors), `mismatch_simulation` (records and mismatch metrics),
+#'   and `unknown_simulation` (records, scores, threshold, status, and metrics).
+#'   `predictions$annotated_id` is the input observed/annotated identity,
+#'   `predictions$predicted_id` is the clean usable prediction, and
+#'   `predictions$annotation_status` is one of the four descriptive statuses.
+#'   `potential_unknown_individual` is present in `predictions` only when unknown
+#'   detection is supported and feasible.
 #'   All samples, including held-out samples, are flagged as suspicious only
 #'   when their annotation margin exceeds the calibrated threshold. Every input
 #'   sample has a row.
-#'   `unknown_simulation` contains one row per held-out-individual sample,
+#'   `unknown_simulation$records` contains one row per held-out-individual sample,
 #'   including its original and simulated labels, prediction, margins, distance,
-#'   holdout group, scoring fold and unknown flag. `unknown_simulation_scores`
+#'   holdout group, scoring fold and unknown flag. `unknown_simulation$identity_scores`
 #'   contains the corresponding raw LDA scores, in the same row order; held-out
-#'   classes have `NA` scores. Both are `NULL` when detection is disabled or
+#'   classes have `NA` scores. Records and scores are `NULL` when detection is disabled or
 #'   no unknown samples are simulated. Scores come from different fitted
 #'   models and should be compared between classes within a sample.
-#'   `performance$misannotation_detection` includes simulated-swap sensitivity,
+#'   `mismatch_simulation$metrics$misannotation_detection` includes simulated-swap sensitivity,
 #'   `simulated_specificity` on unchanged simulation samples and `specificity`
 #'   on the original reference samples. The detection verdict uses simulated
 #'   sensitivity and simulated specificity; without simulated specificity it
@@ -110,7 +109,7 @@
 #'   These verdicts do not change sample flags or candidate corrections.
 #'   Precision, accuracy and ranking metrics in that table use the reference
 #'   negatives and final cutoff.
-#'   `performance$estimated_detection_errors` estimates misannotation
+#'   `assessment$estimated_detection_errors` estimates misannotation
 #'   prevalence from the observed suspicious-flag rate and simulated swap
 #'   sensitivity and specificity. It projects false positives and missed
 #'   misannotations at that estimate and at +/- 2.5 percentage points,
@@ -119,14 +118,15 @@
 #'   represent real errors or unknown individuals. It is unavailable when
 #'   simulated rates are missing, uninformative, or incompatible with the
 #'   observed flag rate. Set `progress = TRUE` to display the summary.
-#'   `performance$recovery_accuracy_misannotated` and
-#'   `performance$correction_validation` report recovery on simulated
+#'   `mismatch_simulation$metrics$recovery_accuracy_misannotated` and
+#'   `$correction_validation` report recovery on simulated
 #'   misannotated samples and the precision and recall of proposed corrections.
 #'   The correction cutoff is the lowest top margin reaching `min_accuracy`
 #'   on that filtered simulation reference. It includes swapped samples even
 #'   when the prediction equals their simulated label, so this accuracy is not
 #'   the precision of proposed corrections. The result records its threshold,
-#'   retained count, coverage and in-sample accuracy in `calibration$correction_margin`.
+#'   retained count, coverage and in-sample accuracy in
+#'   `assessment$correction_gate`.
 #'   Identity recovery appears feasible when that cutoff exists and the input
 #'   has at least 20 samples. Candidate corrections require a supported correction
 #'   gate and suspicious, confident disagreement. Unknown-individual assessment
@@ -165,10 +165,10 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
     stop("metadata must contain the columns named by sample_col and id_col.")
   }
   sample_ids <- as.character(metadata[[sample_col]])
-  observed_ids <- as.character(metadata[[id_col]])
+  annotated_ids <- as.character(metadata[[id_col]])
   if (anyNA(sample_ids) || any(!nzchar(sample_ids)) ||
-      anyDuplicated(sample_ids) || anyNA(observed_ids) ||
-      any(!nzchar(observed_ids))) {
+      anyDuplicated(sample_ids) || anyNA(annotated_ids) ||
+      any(!nzchar(annotated_ids))) {
     stop("Sample and individual identifiers must be unique/non-missing as applicable.")
   }
   if (!setequal(sample_ids, colnames(expr))) {
@@ -379,7 +379,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   first_pass_diagnostics <- if (diagnostics) {
     data.frame(
       sample_id = rownames(x),
-      observed_id = y,
+      annotated_id = y,
       predicted_id = predicted_id,
       correct = correct_identity,
       top_margin = top_margin,
@@ -668,35 +668,19 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
       "not an annotation-correctness probability."
     )
   )
-  predictions <- data.frame(
+  detailed_prediction_info <- list(
     sample_id = rownames(x),
-    observed_id = y,
-    predicted_id = predicted_id,
-    predicted_id_clean = ifelse(confident_prediction, predicted_id,
-                                NA_character_),
-    confident_prediction = confident_prediction,
-    observed_id_score = margins$observed_score,
-    top_candidate_score = margins$top_score,
-    top_vs_observed_score_margin = annotation_margin,
-    top_score_margin = top_margin,
+    annotated_id = y,
+    annotated_id_score = margins$observed_score,
     annotation_score_margin = annotation_margin,
-    nearest_class_distance = nearest_distance,
+    suspicious = flagged,
+    predicted_id = predicted_id,
+    predicted_id_score = margins$top_score,
+    predicted_score_margin = top_margin,
+    confident_prediction = confident_prediction,
     unknown_detection_score = if (detect_unknown) unknown_statistic else
       rep(NA_real_, length(y)),
-    unknown_detection_threshold = if (detect_unknown) {
-      rep(unknown_threshold, length(y))
-    } else {
-      rep(NA_real_, length(y))
-    },
-    confidently_misassigned = confidently_misassigned,
-    suspicious = flagged,
-    potential_unknown_individual = unknown_flag,
-    most_likely_alternative = ifelse(
-      flagged & predicted_id != y,
-      predicted_id, NA_character_
-    ),
-    candidate_correction = NA_character_,
-    stringsAsFactors = FALSE
+    identity_scores = oof_scores
   )
   performance <- list(
     correct_identity_recovery_accuracy = mean(correct_identity),
@@ -750,44 +734,134 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   } else {
     reliable_correction <- correction_gate$status == "supported"
   }
-  predictions$candidate_correction <- ifelse(
-      flagged & reliable_correction &
-        confident_prediction &
-        predicted_id != y,
-      predicted_id,
-      NA_character_
+  clean_predictions <- data.frame(
+    sample_id = rownames(x),
+    annotated_id = y,
+    annotation_status = ifelse(
+      confident_prediction & flagged &
+        predicted_id != y & reliable_correction,
+      "suspicious_with_candidate_correction",
+      ifelse(flagged,
+             "suspicious_without_reliable_alternative",
+             ifelse(predicted_id != y,
+                    "weak_disagreement",
+                    "no_evidence_of_incorrect_annotation"))),
+    predicted_id = ifelse(confident_prediction, predicted_id, NA_character_),
+    stringsAsFactors = FALSE
   )
-  # Descriptive only: feasibility is reported in `feasibility`, not folded in.
-  predictions$annotation_status <- ifelse(
-    !is.na(predictions$candidate_correction),
-           "suspicious_with_candidate_correction",
-    ifelse(flagged,
-           "suspicious_without_reliable_alternative",
-           ifelse(predicted_id != y,
-                  "weak_disagreement",
-                  "no_evidence_of_incorrect_annotation")))
-  result <- list(
-    predictions = predictions,
-    identity_scores = oof_scores,
-    performance = performance,
-    calibration = calibration,
-    mismatch_simulation = simulation,
-    unknown_simulation = unknown_simulation,
-    unknown_simulation_scores = unknown$identity_scores,
+  if (unknown_assessment_supported) {
+    clean_predictions$potential_unknown_individual <- unknown_flag
+  }
+  predictions <- clean_predictions
+  mismatch_summary <- if (is.null(simulation)) NULL else list(
+    target_rate = simulation_rate,
+    rate_mode = if (mismatch_rate_held_out) "held_out" else "fixed",
+    actual_rate = mean(simulation$actually_misannotated),
+    repeats = length(unique(simulation$repeat_id)),
+    n_samples = nrow(simulation),
+    n_misannotated = sum(simulation$actually_misannotated),
+    n_confidently_misassigned = sum(simulation$confidently_misassigned),
+    agreement_simulated = mean(simulation$agreement_simulated),
+    agreement_real = mean(simulation$agreement_real)
+  )
+  mismatch_simulation_result <- if (is.null(simulation)) {
+    list(status = "insufficient_evidence",
+         summary = NULL,
+         records = NULL,
+         metrics = list(
+           misannotation_detection = misannotation_metrics,
+           estimated_detection_errors = estimated_detection_errors,
+           recovery_accuracy_misannotated = recovery_misannotated,
+           correction_validation = correction_validation,
+           pairwise_swap_detection = pairwise_swap_metrics,
+           pairwise_swap_identity_recovery_accuracy = mean(
+             predicted_id[swap_samples] == y[swap_samples]
+           ),
+           identity_recovery_accuracy = identity_recovery,
+           correct_identity_recovery_accuracy = mean(correct_identity)
+         ))
+  } else {
+    list(status = "estimated",
+         summary = mismatch_summary,
+         records = simulation,
+         metrics = list(
+           misannotation_detection = misannotation_metrics,
+           estimated_detection_errors = estimated_detection_errors,
+           recovery_accuracy_misannotated = recovery_misannotated,
+           correction_validation = correction_validation,
+           pairwise_swap_detection = pairwise_swap_metrics,
+           pairwise_swap_identity_recovery_accuracy = mean(
+             predicted_id[swap_samples] == y[swap_samples]
+           ),
+           identity_recovery_accuracy = identity_recovery,
+           correct_identity_recovery_accuracy = mean(correct_identity)
+         ))
+  }
+  unknown_simulation_result <- list(
+    status = unknown_status,
+    enabled = detect_unknown,
+    supported = unknown_assessment_supported,
+    statistic = if (unknown_assessment_supported) "nearest_class_distance" else "not_assessed",
+    threshold = if (unknown_assessment_supported) unknown_threshold else NA_real_,
+    records = unknown_simulation,
+    identity_scores = unknown$identity_scores,
+    metrics = if (unknown_assessment_supported) unknown_metrics else NULL,
+    known_values = if (unknown_assessment_supported) unknown_statistic[reference] else numeric(),
+    simulated_unknown_values = if (unknown_assessment_supported) stranger_statistic else numeric(),
+    n_samples = unknown$n,
+    settings = list(
+      grouped_validation = grouped_unknown_validation,
+      stray_samples = unknown_stray_samples
+    )
+  )
+  assessment <- list(
+    settings = list(
+      shrinkage = shrinkage,
+      target_specificity = target_specificity,
+      assess_feasibility = assess_feasibility,
+      cv_folds = cv_folds,
+      min_agreement = min_agreement,
+      margin_coverage = margin_coverage,
+      mismatch_rate = mismatch_rate,
+      mismatch_repeats = mismatch_repeats,
+      min_accuracy = min_accuracy,
+      detect_unknown = detect_unknown,
+      grouped_unknown_validation = grouped_unknown_validation,
+      unknown_stray_samples = unknown_stray_samples,
+      min_correction_samples = min_correction_samples,
+      correction_repeat_tolerance = correction_repeat_tolerance,
+      correction_gate_enabled = correction_gate_enabled
+    ),
+    first_pass = list(
+      agreement = first_pass_agreement,
+      low_agreement = low_agreement,
+      oof_agreement = oof_agreement
+    ),
     held_out = list(
-      n_confidently_misassigned = length(held_out_ids),
       n_samples = n_samples_first_pass,
+      n_confidently_misassigned = length(held_out_ids),
       fraction = length(held_out_ids) / n_samples_first_pass,
       sample_ids = held_out_ids
     ),
-    correction_gate = correction_gate,
+    prediction_coverage = mean(confident_prediction),
     feasibility = feasibility,
     thresholds = list(
       annotation_margin = margin_threshold,
-      unknown_distance = if (detect_unknown) unknown_threshold else NA_real_,
+      exclusion_margin = top_margin_threshold,
       correction_margin = correction_threshold$threshold,
+      unknown_distance = if (unknown_assessment_supported) unknown_threshold else NA_real_,
       target_specificity = target_specificity
-    )
+    ),
+    correction_gate = correction_gate,
+    estimated_detection_errors = estimated_detection_errors,
+    low_agreement = low_agreement
+  )
+  result <- list(
+    predictions = predictions,
+    detailed_prediction_info = detailed_prediction_info,
+    assessment = assessment,
+    mismatch_simulation = mismatch_simulation_result,
+    unknown_simulation = unknown_simulation_result
   )
   if (diagnostics) {
     simulated_positive_margins <- if (!is.null(simulation)) {
@@ -795,7 +869,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
                               drop = FALSE]
       data.frame(
         sample_id = simulated$sample_id,
-        identity = simulated$simulated_id,
+        annotated_id = simulated$simulated_id,
         population = "simulated_swap_positive",
         margin = simulated$annotation_margin,
         stringsAsFactors = FALSE
@@ -805,7 +879,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
     }
     annotation_threshold_data <- data.frame(
       sample_id = rownames(oof_scores)[reference],
-      identity = y[reference],
+      annotated_id = y[reference],
       population = "reference_negative",
       margin = annotation_margin[reference],
       stringsAsFactors = FALSE
@@ -816,7 +890,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
                                         drop = FALSE]
       simulated_negative_margins <- data.frame(
         sample_id = simulated_negatives$sample_id,
-        identity = simulated_negatives$simulated_id,
+        annotated_id = simulated_negatives$simulated_id,
         population = rep("simulated_unchanged_negative", nrow(simulated_negatives)),
         margin = simulated_negatives$annotation_margin,
         stringsAsFactors = FALSE
@@ -831,22 +905,27 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
 
     final_diagnostics <- data.frame(
       sample_id = rownames(x),
-      observed_id = y,
+      annotated_id = y,
       predicted_id = predicted_id,
       correct = correct_identity,
-      top_margin = top_margin,
-      annotation_margin = annotation_margin,
+      predicted_score_margin = top_margin,
+      annotation_score_margin = annotation_margin,
       stringsAsFactors = FALSE
     )
     first_holdout_by_id <- setNames(first_pass_diagnostics$held_out,
                                     first_pass_diagnostics$sample_id)
     final_diagnostics$confidently_misassigned_first_pass <-
       unname(first_holdout_by_id[final_diagnostics$sample_id])
-    final_diagnostics$confident_prediction <- predictions$confident_prediction
-    final_diagnostics$suspicious <- predictions$suspicious
-    final_diagnostics$potential_unknown_individual <-
-      predictions$potential_unknown_individual
-    final_diagnostics$candidate_correction <- predictions$candidate_correction
+    final_diagnostics$confident_prediction <- detailed_prediction_info$confident_prediction
+    final_diagnostics$suspicious <- detailed_prediction_info$suspicious
+    final_diagnostics$potential_unknown_individual <- if (
+      "potential_unknown_individual" %in% names(predictions)
+    ) predictions$potential_unknown_individual else rep(NA, nrow(predictions))
+    final_diagnostics$candidate_correction <- ifelse(
+      predictions$annotation_status == "suspicious_with_candidate_correction",
+      predictions$predicted_id,
+      NA_character_
+    )
     final_diagnostics$annotation_status <- predictions$annotation_status
 
     correction_eligible <- if (is.null(simulation)) logical() else
@@ -865,12 +944,12 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
                         min_accuracy = min_accuracy,
                         curve = correction_curve),
       unknown = list(
-        enabled = detect_unknown,
-        threshold = unknown_threshold,
-        statistic = if (!detect_unknown) "not_assessed" else "nearest_class_distance",
-        known_values = unknown_statistic[reference],
-        simulated_unknown_values = stranger_statistic,
-        metrics = unknown_metrics
+        enabled = unknown_assessment_supported,
+        threshold = if (unknown_assessment_supported) unknown_threshold else NA_real_,
+        statistic = if (!unknown_assessment_supported) "not_assessed" else "nearest_class_distance",
+        known_values = if (unknown_assessment_supported) unknown_statistic[reference] else numeric(),
+        simulated_unknown_values = if (unknown_assessment_supported) stranger_statistic else numeric(),
+        metrics = if (unknown_assessment_supported) unknown_metrics else NULL
       ),
       gates = list(
         min_agreement = min_agreement,
@@ -878,7 +957,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
         low_agreement = low_agreement,
         target_specificity = target_specificity,
         feasibility = feasibility,
-        performance = performance
+        thresholds = assessment$thresholds
       )
     )
   }

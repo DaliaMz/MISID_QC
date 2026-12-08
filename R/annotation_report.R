@@ -71,9 +71,9 @@ utils::globalVariables(c("x", "y", "rate", "metric", "group", "held",
 }
 
 .report_detection_summary <- function(result) {
-  sim <- result$mismatch_simulation
-  det <- result$performance$misannotation_detection
-  cutoff <- result$thresholds$annotation_margin
+  sim <- result$mismatch_simulation$records
+  det <- result$mismatch_simulation$metrics$misannotation_detection
+  cutoff <- result$assessment$thresholds$annotation_margin
   positives <- if (is.null(sim)) numeric() else
     sim$annotation_margin[sim$actually_misannotated]
   negatives <- if (is.null(sim)) numeric() else
@@ -92,7 +92,7 @@ utils::globalVariables(c("x", "y", "rate", "metric", "group", "held",
   }
   c(
     sprintf("Detection targets: sensitivity 80%%; specificity %s.",
-            pct(result$thresholds$target_specificity)),
+            pct(result$assessment$thresholds$target_specificity)),
     sprintf("In-sample at cutoff %s: sensitivity %s (swapped n=%d);",
             format(cutoff, digits = 4), pct(flagged_rate(positives)),
             sum(is.finite(positives))),
@@ -103,7 +103,7 @@ utils::globalVariables(c("x", "y", "rate", "metric", "group", "held",
             pct(det$sensitivity), pct(det$simulated_specificity)),
     "Rows may reuse samples across repeats; pre-swap labels are assumed correct.",
     "Estimated errors using the simulated verdict rates above:",
-    .format_detection_error_estimate(result$performance$estimated_detection_errors)
+    .format_detection_error_estimate(result$assessment$estimated_detection_errors)
   )
 }
 
@@ -124,8 +124,10 @@ utils::globalVariables(c("x", "y", "rate", "metric", "group", "held",
 #' @export
 annotation_report <- function(result, file = "annotation_report.pdf") {
   if (!is.list(result) || !is.data.frame(result$predictions) ||
-      is.null(result$calibration) || is.null(result$held_out) ||
-      is.null(result$performance) || is.null(result$thresholds)) {
+      is.null(result$detailed_prediction_info) ||
+      is.null(result$assessment) ||
+      is.null(result$mismatch_simulation) ||
+      is.null(result$unknown_simulation)) {
     stop("result must be an output from check_annotations().")
   }
   if (!is.character(file) || length(file) != 1L || is.na(file) || !nzchar(file)) {
@@ -133,10 +135,11 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
   }
 
   p <- result$predictions
+  d <- result$detailed_prediction_info
   diag <- result$diagnostics
-  sim <- result$mismatch_simulation
-  det <- result$performance$misannotation_detection
-  unknown <- if (is.null(diag)) NULL else diag$unknown
+  sim <- result$mismatch_simulation$records
+  det <- result$mismatch_simulation$metrics$misannotation_detection
+  unknown <- result$unknown_simulation
   first <- if (is.null(diag)) NULL else diag$first_pass
 
   safe_value <- function(value, digits = 1) {
@@ -152,10 +155,11 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
     sprintf(paste0("%.", digits, "f%%"), 100 * value)
   }
   verdict_title <- function(name) {
-    if (is.null(result$feasibility) || is.null(result$feasibility[[name]])) {
+    if (is.null(result$assessment$feasibility) ||
+        is.null(result$assessment$feasibility[[name]])) {
       return("Not assessed")
     }
-    value <- result$feasibility[[name]]
+    value <- result$assessment$feasibility[[name]]
     if (!is.character(value) || length(value) != 1L || is.na(value)) {
       return("Not assessed")
     }
@@ -172,26 +176,19 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
     as.logical(value)
   }
 
-  suspicious <- bool_column("suspicious")
-  unknown_flag <- bool_column("potential_unknown_individual")
-  candidate <- if ("candidate_correction" %in% names(p)) {
-    !is.na(p$candidate_correction)
+  suspicious <- d$suspicious
+  unknown_flag <- if ("potential_unknown_individual" %in% names(p)) {
+    p$potential_unknown_individual
   } else rep(FALSE, nrow(p))
+  unknown_flag[is.na(unknown_flag)] <- FALSE
+  candidate <- p$annotation_status == "suspicious_with_candidate_correction"
   weak_disagreement <- if ("annotation_status" %in% names(p)) {
     p$annotation_status == "weak_disagreement"
   } else {
-    !suspicious & candidate == FALSE & p$predicted_id != p$observed_id
+    !suspicious & candidate == FALSE & p$predicted_id != p$annotated_id
   }
-  no_evidence <- if ("annotation_status" %in% names(p)) {
-    p$annotation_status == "no_evidence_of_incorrect_annotation"
-  } else {
-    !suspicious & candidate == FALSE & p$predicted_id == p$observed_id
-  }
-  no_reliable <- if ("annotation_status" %in% names(p)) {
-    p$annotation_status == "suspicious_without_reliable_alternative"
-  } else {
-    suspicious & candidate == FALSE
-  }
+  no_evidence <- p$annotation_status == "no_evidence_of_incorrect_annotation"
+  no_reliable <- p$annotation_status == "suspicious_without_reliable_alternative"
   no_evidence_count <- sum(no_evidence)
   weak_disagreement_count <- sum(weak_disagreement)
   candidate_count <- sum(candidate)
@@ -259,7 +256,7 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
   }
   card(0.055, 0.345, format(nrow(p), big.mark = ","), "Samples")
   card(0.365, 0.655,
-       pct(result$calibration$first_pass_agreement),
+       pct(result$assessment$first_pass$agreement),
        "First-pass agreement")
   card(0.675, 0.945,
        format(inspect_count, big.mark = ","),
@@ -267,8 +264,8 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
 
   section_box(0.520, 0.682)
   section_title("01", "Model feasibility", 0.650)
-  held_count <- if (!is.null(result$held_out$n_confidently_misassigned)) {
-    result$held_out$n_confidently_misassigned
+  held_count <- if (!is.null(result$assessment$held_out$n_confidently_misassigned)) {
+    result$assessment$held_out$n_confidently_misassigned
   } else 0L
   held_fraction <- if (nrow(p) > 0L) held_count / nrow(p) else NA_real_
   grid::grid.text(paste0(format(held_count, big.mark = ","), " / ",
@@ -288,12 +285,12 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
 
   det_sensitivity <- if (is.null(det) || is.null(det$sensitivity)) NA_real_ else det$sensitivity
   det_specificity <- if (is.null(det) || is.null(det$simulated_specificity)) NA_real_ else det$simulated_specificity
-  unknown_metrics <- result$performance$unknown_individual_detection
+  unknown_metrics <- result$unknown_simulation$metrics
   unknown_sensitivity <- if (is.null(unknown_metrics) || is.null(unknown_metrics$sensitivity)) NA_real_ else unknown_metrics$sensitivity
   unknown_specificity <- if (is.null(unknown_metrics) || is.null(unknown_metrics$specificity)) NA_real_ else unknown_metrics$specificity
-  correction_accuracy <- if (!is.null(result$calibration$correction_margin) &&
-                             !is.null(result$calibration$correction_margin$accuracy)) {
-    result$calibration$correction_margin$accuracy
+  correction_accuracy <- if (!is.null(result$assessment$correction_gate) &&
+                             !is.null(result$assessment$correction_gate$accuracy)) {
+    result$assessment$correction_gate$accuracy
   } else NA_real_
   draw_model_row <- function(y, task, performance, name) {
     label <- verdict_title(name)
@@ -315,7 +312,7 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
                  paste0(pct(unknown_sensitivity), " sens. / ", pct(unknown_specificity), " spec."),
                  "unknown_individual_detection")
 
-  estimate <- result$performance$estimated_detection_errors
+  estimate <- result$assessment$estimated_detection_errors
   estimate_center <- fp_center <- missed_center <- NA_real_
   estimate_low <- estimate_high <- fp_low <- fp_high <- NA_real_
   missed_low <- missed_high <- NA_real_
@@ -464,7 +461,7 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
     }
   }
 
-  cutoff <- result$thresholds$annotation_margin
+  cutoff <- result$assessment$thresholds$annotation_margin
   positives <- if (is.null(sim)) numeric() else
     sim$annotation_margin[sim$actually_misannotated]
   negatives <- if (is.null(sim)) numeric() else
@@ -539,9 +536,9 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
                                   labels = function(v) paste0(round(100 * v), "%")) +
       ggplot2::labs(x = "Coverage within population", y = "Agreement") +
       plot_theme
-    correction <- result$calibration$correction_margin
+    correction <- result$assessment$correction_gate
     coverage <- if (!is.null(correction)) correction$coverage else NA_real_
-    correction_cutoff <- result$thresholds$correction_margin
+    correction_cutoff <- result$assessment$thresholds$correction_margin
     if (is.finite(coverage) && length(correction_cutoff) == 1L &&
         is.finite(correction_cutoff)) {
       recovery_plot <- recovery_plot +
@@ -550,7 +547,7 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
                             colour = "#8A9BAA")
     }
   }
-  correction <- result$calibration$correction_margin
+  correction <- result$assessment$correction_gate
   coverage <- if (!is.null(correction)) correction$coverage else NA_real_
   n_retained <- if (!is.null(correction)) correction$n_retained else NA_integer_
   n_eligible <- if (!is.null(correction)) correction$n_eligible else NA_integer_
@@ -565,16 +562,14 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
     list(label = "Filtered coverage",
          value = coverage_value),
     list(label = "Selected cutoff",
-         value = safe_value(result$thresholds$correction_margin, 4))
+         value = safe_value(result$assessment$thresholds$correction_margin, 4))
   )
   draw_calibration_panel(0.397, 0.617, "B", "Identity recovery",
                          verdict_title("identity_recovery"),
                          recovery_plot, recovery_items)
 
   unknown_plot <- NULL
-  unknown_cutoff <- if (!is.null(result$thresholds$unknown_distance)) {
-    result$thresholds$unknown_distance
-  } else if (!is.null(unknown)) unknown$threshold else NA_real_
+  unknown_cutoff <- result$assessment$thresholds$unknown_distance
   unknown_count_positive <- unknown_count_negative <- NA_integer_
   if (!is.null(unknown) && isTRUE(unknown$enabled)) {
     direction <- if (identical(unknown$statistic, "top_margin")) "lower" else "upper"
