@@ -8,8 +8,9 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
   min_agreement = 0.6, margin_coverage = 0.025,
   mismatch_rate = 0.1, min_accuracy = 0.9, detect_unknown = TRUE,
   grouped_unknown_validation = FALSE, unknown_stray_samples = 2L,
-  mismatch_repeats = 3L, covariate_col = NULL,
+  mismatch_repeats = 3L,
   min_correction_samples = 20L, correction_repeat_tolerance = 0.05,
+  correction_gate_enabled = TRUE,
   diagnostics = FALSE)
 }
 \arguments{
@@ -32,12 +33,12 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
 \item{grouped_unknown_validation}{Whether held-out individuals are processed in groups instead of individually.}
 \item{unknown_stray_samples}{Maximum number of samples retained per simulated unknown individual.}
 \item{mismatch_repeats}{Number of independent pairwise-swap simulation repeats.}
-\item{covariate_col}{Optional metadata covariate column or columns to residualize.}
+\item{correction_gate_enabled}{Whether candidate corrections require the correction calibration gate.}
 \item{diagnostics}{Whether to retain intermediate gate and threshold data.}
 }
 \value{
 A list containing sample predictions, raw identity scores, performance,
-calibration, covariate adjustment, mismatch simulation, unknown-individual
+calibration, mismatch simulation, unknown-individual
 simulation, correction gate, held-out sample information, feasibility, thresholds, and
 optional diagnostics.
 }

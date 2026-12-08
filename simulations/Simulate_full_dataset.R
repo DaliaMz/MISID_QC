@@ -1,44 +1,54 @@
 # Simulate repeated-sample data with label-driven and competing variance,
-# explicit tissue and time covariates, and mis-identified labels.
-# Grid: data type x label variance share x nuisance/covariate shares x samples/label.
+# and mis-identified labels.
+# Grid: data type x label variance share x nuisance shares x samples/label.
 library(data.table)
 sys.source("simulations/Benchmark_grid.R", envir = environment())
+source("simulations/runner_helpers.R")
+
+if (sys.nframe() == 0L) {
+  grid_opt <- parse_runner_args(commandArgs(trailingOnly = TRUE), list(
+    n_labels = "25",
+    n_per_label = "3,5,7,10,15,20,25,30",
+    var_label = "0.05,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,0.99",
+    misid_rate = "0,0.025,0.05,0.1,0.2,0.4",
+    reps = "1,2,3",
+    n_features = "300",
+    n_unknown_individuals = "1",
+    unknown_samples_per_individual = "2",
+    out = "simulations/results/simulated_datasets_v2.rds"
+  ))
+  n_labels <- as.integer(runner_vals(grid_opt$n_labels))
+  n_per_label <- as.integer(runner_vals(grid_opt$n_per_label))
+  var_label <- as.numeric(runner_vals(grid_opt$var_label))
+  misid_rate <- as.numeric(runner_vals(grid_opt$misid_rate))
+  reps <- as.integer(runner_vals(grid_opt$reps))
+  n_features <- as.integer(grid_opt$n_features)
+  n_unknown_individuals <- as.integer(grid_opt$n_unknown_individuals)
+  unknown_samples_per_individual <- as.integer(grid_opt$unknown_samples_per_individual)
+  grid_out <- grid_opt$out
+}
 
 # ---- Simulation -------------------------------------------------------------
 
-# Latent log-scale = label + batch + tissue + numeric time + residual;
+# Latent log-scale = label + batch + numeric time + residual;
 # variance shares sum to at most 1 (times sigma2_total).
 simulate_latent <- function(n_labels, n_per_label, n_features,
                             var_label, var_discrete, var_cont,
-                            n_batches = 4, sigma2_total = 1, shared_time = FALSE,
-                            n_tissues = 4L, var_tissue = 0,
-                            var_numeric_covariate = 0) {
-  if (!is.numeric(n_tissues) || length(n_tissues) != 1L ||
-      !is.finite(n_tissues) || n_tissues < 1L ||
-      n_tissues != floor(n_tissues)) {
-    stop("n_tissues must be a positive integer.")
-  }
-  n_tissues <- as.integer(n_tissues)
-  for (name in c("var_label", "var_discrete", "var_cont",
-                 "var_tissue", "var_numeric_covariate")) {
+                            n_batches = 4, sigma2_total = 1, shared_time = FALSE) {
+  for (name in c("var_label", "var_discrete", "var_cont")) {
     value <- get(name)
     if (!is.numeric(value) || length(value) != 1L ||
         !is.finite(value) || value < 0) {
       stop(name, " must be a non-negative finite number.")
     }
   }
-  if (n_tissues == 1L && var_tissue > 0) {
-    stop("var_tissue must be zero when n_tissues is 1.")
-  }
-  if (var_label + var_discrete + var_cont + var_tissue +
-      var_numeric_covariate > 1) {
+  if (var_label + var_discrete + var_cont > 1) {
     stop("Variance shares sum to more than 1.")
   }
   n     <- n_labels * n_per_label
   label <- rep(seq_len(n_labels), each = n_per_label)
   # Discrete batch and continuous time are assigned independently of label
   batch <- sample.int(n_batches, n, replace = TRUE)
-  tissue <- sample.int(n_tissues, n, replace = TRUE)
   # shared_time = TRUE: every label has the same evenly spaced time points (sample j of each label at the j-th point)
   time  <- if (shared_time) rep(seq(0, 1, length.out = n_per_label), times = n_labels) else runif(n)
 
@@ -60,11 +70,9 @@ simulate_latent <- function(n_labels, n_per_label, n_features,
 
   z <- sd_mat(n_labels, var_label)[label, , drop = FALSE] +
     sd_mat(n_batches, var_discrete)[batch, , drop = FALSE] +
-    sd_mat(n_tissues, var_tissue)[tissue, , drop = FALSE] +
-    time_effect(var_cont + var_numeric_covariate) +
-    sd_mat(n, max(0, 1 - var_label - var_discrete - var_cont -
-                   var_tissue - var_numeric_covariate))
-  list(z = z, label = label, batch = batch, time = time, tissue = tissue)
+    time_effect(var_cont) +
+    sd_mat(n, max(0, 1 - var_label - var_discrete - var_cont))
+  list(z = z, label = label, batch = batch, time = time)
 }
 
 # Map latent values to the observed (log-scale) data type.
@@ -110,9 +118,7 @@ simulate_dataset <- function(type, var_label, var_discrete, var_cont, n_per_labe
                              n_labels = 25, n_features = 300, misid_rate = 0.1,
                              n_batches = 4, shared_time = TRUE,
                              n_unknown_individuals = 1L,
-                             unknown_samples_per_individual = 2L,
-                             n_tissues = 4L, var_tissue = 0,
-                             var_numeric_covariate = 0) {
+                             unknown_samples_per_individual = 2L) {
   if (length(n_unknown_individuals) != 1L || !is.numeric(n_unknown_individuals) ||
       !is.finite(n_unknown_individuals) || n_unknown_individuals < 0 ||
       n_unknown_individuals != floor(n_unknown_individuals) ||
@@ -126,9 +132,7 @@ simulate_dataset <- function(type, var_label, var_discrete, var_cont, n_per_labe
   }
   sim <- simulate_latent(n_labels + n_unknown_individuals, n_per_label, n_features,
                          var_label, var_discrete, var_cont, n_batches,
-                         shared_time = shared_time, n_tissues = n_tissues,
-                         var_tissue = var_tissue,
-                         var_numeric_covariate = var_numeric_covariate)
+                         shared_time = shared_time)
   enrolled <- which(sim$label <= n_labels)
   unknown <- if (n_unknown_individuals > 0L) {
     unlist(lapply(seq_len(n_unknown_individuals), function(i) {
@@ -150,15 +154,13 @@ simulate_dataset <- function(type, var_label, var_discrete, var_cont, n_per_labe
   is_unknown <- label_true > n_labels
   ids <- sprintf("S%05d", seq_along(keep))
   dimnames(X) <- list(ids, sprintf("F%04d", seq_len(n_features)))
-  tissue <- paste0("tissue_", sim$tissue[keep])
   list(
     X = X,
     meta = data.table(sample = ids, label_true = label_true,
                       label_observed = c(mi$label, unknown_labels),
                       is_misid = c(mi$is_misid, rep(TRUE, length(unknown))),
                       is_unknown = is_unknown,
-                      batch = sim$batch[keep], time = sim$time[keep],
-                      tissue = tissue)
+                      batch = sim$batch[keep], time = sim$time[keep])
   )
 }
 
@@ -169,34 +171,32 @@ simulate_dataset <- function(type, var_label, var_discrete, var_cont, n_per_labe
 # 25 individuals, 3/5/7/10/15/20/25/30 samples per individual,
 # 11 label-variance shares, 6 mislabel rates, and 3 repetitions.
 # Discrete and continuous nuisance variance are fixed at zero.
+if (!exists("n_labels")) n_labels <- 25L
+if (!exists("n_per_label")) n_per_label <- c(3L, 5L, 7L, 10L, 15L, 20L, 25L, 30L)
+if (!exists("var_label")) {
+  var_label <- c(0.05, 0.1, 0.2, 0.3, 0.4, 0.5,
+                 0.6, 0.7, 0.8, 0.9, 0.99)
+}
+if (!exists("misid_rate")) misid_rate <- c(0, 0.025, 0.05, 0.1, 0.2, 0.4)
+if (!exists("reps")) reps <- 1:3
+if (!exists("grid_out")) grid_out <- "simulations/results/simulated_datasets_v2.rds"
+if (!exists("n_features")) n_features <- 300L
+
 grid <- CJ(
   type = "gaussian",
-  var_label = c(0.05, 0.1, 0.2, 0.3, 0.4, 0.5,
-                 0.6, 0.7, 0.8, 0.9, 0.99),
-  n_labels = 25L,
-  n_per_label = c(3L, 5L, 7L, 10L, 15L, 20L, 25L, 30L),
-  misid_rate = c(0, 0.025, 0.05, 0.1, 0.2, 0.4),
-  rep = 1:3,
+  var_label = var_label,
+  n_labels = n_labels,
+  n_per_label = n_per_label,
+  misid_rate = misid_rate,
+  rep = reps,
   sorted = FALSE
 )
 grid[, `:=`(
   nuisance = "none",
-  covariate_nuisance = "none",
   var_discrete = 0,
-  var_cont = 0,
-  var_tissue = 0,
-  var_numeric_covariate = 0
+  var_cont = 0
 )]
-if (!exists("n_tissues")) n_tissues <- 4L
-if (!is.numeric(n_tissues) || length(n_tissues) != 1L ||
-    !is.finite(n_tissues) || n_tissues < 1L ||
-    n_tissues != floor(n_tissues)) {
-  stop("n_tissues must be a positive integer.")
-}
-n_tissues <- as.integer(n_tissues)
-grid[, n_tissues := n_tissues]
-stopifnot(all(grid$var_label + grid$var_discrete + grid$var_cont +
-              grid$var_tissue + grid$var_numeric_covariate <= 1))
+stopifnot(all(grid$var_label + grid$var_discrete + grid$var_cont <= 1))
 grid[, scenario := .I]
 grid[, seed := 1000L + scenario]
 if (!exists("n_unknown_individuals")) n_unknown_individuals <- 1L
@@ -224,14 +224,7 @@ simulate_grid <- function(grid, ...) {
       g$type, g$var_label, g$var_discrete, g$var_cont, g$n_per_label,
       misid_rate = g$misid_rate,
       n_unknown_individuals = g$n_unknown_individuals,
-      unknown_samples_per_individual = g$unknown_samples_per_individual,
-      n_tissues = if ("n_tissues" %in% names(g)) g$n_tissues else 4L,
-      var_tissue = if ("var_tissue" %in% names(g)) g$var_tissue else 0,
-      var_numeric_covariate = if ("var_numeric_covariate" %in% names(g)) {
-        g$var_numeric_covariate
-      } else {
-        0
-      }
+      unknown_samples_per_individual = g$unknown_samples_per_individual
     )
     if ("n_labels" %in% names(g) && !("n_labels" %in% names(list(...)))) {
       args$n_labels <- g$n_labels
@@ -247,8 +240,8 @@ simulate_grid <- function(grid, ...) {
 }
 
 if (sys.nframe() == 0L) {
-  sims <- simulate_grid(grid)
+  sims <- simulate_grid(grid, n_features = n_features)
   # Run from the repo root so this lands where the runner looks for it.
-  dir.create("simulations/results", recursive = TRUE, showWarnings = FALSE)
-  saveRDS(sims, "simulations/results/simulated_datasets_v2.rds")
+  dir.create(dirname(grid_out), recursive = TRUE, showWarnings = FALSE)
+  saveRDS(sims, grid_out)
 }

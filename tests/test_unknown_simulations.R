@@ -21,17 +21,6 @@ stopifnot(nrow(synthetic_grid_counts) == 1584L,
           all(synthetic$grid$var_cont == 0),
           nrow(synthetic$grid) == 3168L,
           !anyDuplicated(synthetic$grid$scenario))
-covariate_grid_env <- new.env(parent = globalenv())
-covariate_grid_env$n_unknown_individuals <- 0L
-sys.source("simulations/Simulate_full_dataset.R", envir = covariate_grid_env)
-stopifnot(nrow(covariate_grid_env$grid) == 1584L,
-          setequal(covariate_grid_env$grid$covariate_nuisance, "none"),
-          all(covariate_grid_env$grid$n_tissues == 4L),
-          all(covariate_grid_env$grid$var_label +
-              covariate_grid_env$grid$var_discrete +
-              covariate_grid_env$grid$var_cont +
-              covariate_grid_env$grid$var_tissue +
-              covariate_grid_env$grid$var_numeric_covariate <= 1))
 for (type in c("gaussian", "rnaseq", "olink")) {
   set.seed(42)
   sim <- synthetic$simulate_dataset(
@@ -48,8 +37,6 @@ for (type in c("gaussian", "rnaseq", "olink")) {
             all(unknown$is_misid), !any(known$is_misid),
             all(unknown$label_observed %in% known$label_true),
             !any(unknown$label_true %in% meta$label_observed),
-            all(!is.na(meta$tissue)), all(nzchar(meta$tissue)),
-            all(is.finite(meta$time)),
             identical(rownames(sim$X), meta$sample))
 }
 set.seed(42)
@@ -58,9 +45,7 @@ clean <- synthetic$simulate_dataset(
   n_features = 20, misid_rate = 0, n_unknown_individuals = 0
 )
 stopifnot(nrow(clean$meta) == 30L, !any(clean$meta$is_unknown),
-          !any(clean$meta$is_misid),
-          all(!is.na(clean$meta$tissue)), all(nzchar(clean$meta$tissue)),
-          all(is.finite(clean$meta$time)))
+          !any(clean$meta$is_misid))
 small_grid <- data.table(type = "gaussian", var_label = 0.5,
                          var_discrete = 0, var_cont = 0, n_per_label = 6,
                          misid_rate = 0, seed = 42L, scenario = 1L,
@@ -69,40 +54,6 @@ small_grid <- data.table(type = "gaussian", var_label = 0.5,
 generated <- synthetic$simulate_grid(small_grid, n_labels = 5, n_features = 20)[[1L]]
 stopifnot(sum(generated$meta$is_unknown) == 2L,
           generated$params$n_unknown_individuals == 1L)
-set.seed(43)
-categorical_covariate <- synthetic$simulate_dataset(
-  "gaussian", 0.2, 0.1, 0.1, n_per_label = 6, n_labels = 5,
-  n_features = 20, misid_rate = 0, n_unknown_individuals = 1,
-  unknown_samples_per_individual = 2, n_tissues = 3L, var_tissue = 0.2
-)
-stopifnot(uniqueN(categorical_covariate$meta$tissue) == 3L,
-          all(!is.na(categorical_covariate$meta$tissue)),
-          all(is.finite(categorical_covariate$meta$time)))
-set.seed(44)
-numeric_covariate <- synthetic$simulate_dataset(
-  "gaussian", 0.2, 0.1, 0.1, n_per_label = 6, n_labels = 5,
-  n_features = 20, misid_rate = 0, n_unknown_individuals = 1,
-  unknown_samples_per_individual = 2, var_numeric_covariate = 0.2
-)
-stopifnot(all(is.finite(numeric_covariate$meta$time)),
-          diff(range(numeric_covariate$meta$time)) > 0)
-set.seed(45)
-both_covariates <- synthetic$simulate_dataset(
-  "gaussian", 0.2, 0.1, 0.1, n_per_label = 6, n_labels = 5,
-  n_features = 20, misid_rate = 0, n_unknown_individuals = 1,
-  unknown_samples_per_individual = 2, n_tissues = 3L,
-  var_tissue = 0.2, var_numeric_covariate = 0.2
-)
-stopifnot(uniqueN(both_covariates$meta$tissue) == 3L,
-          all(is.finite(both_covariates$meta$time)))
-stopifnot(inherits(try(synthetic$simulate_dataset(
-  "gaussian", 0.2, 0.1, 0.1, n_per_label = 6,
-  n_tissues = 1L, var_tissue = 0.2
-), silent = TRUE), "try-error"))
-stopifnot(inherits(try(synthetic$simulate_dataset(
-  "gaussian", 0.2, 0.1, 0.1, n_per_label = 6,
-  var_tissue = 0.8
-), silent = TRUE), "try-error"))
 for (file in c("R/lda.R", "R/validation.R", "R/check_annotations.R")) {
   sys.source(file, envir = synthetic)
 }
@@ -126,57 +77,6 @@ stopifnot(nrow(candidate$predictions) == nrow(generated$meta),
           all(is.finite(candidate$predictions$unknown_detection_score)),
           length(candidate$diagnostics$unknown$known_values) > 0L,
           length(candidate$diagnostics$unknown$simulated_unknown_values) > 0L)
-covariate_meta <- as.data.frame(generated$meta)
-covariate_meta$tissue <- rep(c("tissue_a", "tissue_b"),
-                             length.out = nrow(covariate_meta))
-set.seed(42)
-covariate_result <- synthetic$check_annotations(
-  t(generated$X), covariate_meta, "sample", "label_observed",
-  progress = FALSE, min_agreement = 0, mismatch_rate = 0.1,
-  detect_unknown = TRUE, covariate_col = "tissue"
-)
-stopifnot(
-  identical(covariate_result$covariate_adjustment$method, "residualize"),
-  identical(covariate_result$covariate_adjustment$covariates$tissue$type,
-            "categorical"),
-  setequal(covariate_result$covariate_adjustment$covariates$tissue$levels,
-           c("tissue_a", "tissue_b")),
-  nrow(covariate_result$predictions) == nrow(covariate_meta)
-)
-set.seed(46)
-both_covariate_result <- synthetic$check_annotations(
-  t(both_covariates$X), as.data.frame(both_covariates$meta),
-  "sample", "label_observed", progress = FALSE, min_agreement = 0,
-  mismatch_rate = 0.1, detect_unknown = TRUE,
-  covariate_col = c("tissue", "time")
-)
-stopifnot(
-  identical(names(both_covariate_result$covariate_adjustment$covariates),
-            c("tissue", "time")),
-  identical(both_covariate_result$covariate_adjustment$covariates$tissue$type,
-            "categorical"),
-  identical(both_covariate_result$covariate_adjustment$covariates$time$type,
-            "numeric")
-)
-covariate_x <- matrix(c(1, 3, 5, 7, 2, 4, 6, 8), nrow = 4L)
-covariate_residual <- synthetic$.covariate_residualize(
-  covariate_x,
-  data.frame(tissue = c("a", "a", "b", "b"))
-)
-stopifnot(
-  max(abs(colMeans(covariate_residual[c(1, 2), , drop = FALSE]))) < 1e-10,
-  max(abs(colMeans(covariate_residual[c(3, 4), , drop = FALSE]))) < 1e-10
-)
-missing_covariate_meta <- covariate_meta
-missing_covariate_meta$tissue[1] <- NA_character_
-stopifnot(inherits(try(synthetic$check_annotations(
-  t(generated$X), missing_covariate_meta, "sample", "label_observed",
-  progress = FALSE, covariate_col = "tissue"
-), silent = TRUE), "try-error"))
-stopifnot(inherits(try(synthetic$check_annotations(
-  t(generated$X), covariate_meta, "sample", "label_observed",
-  progress = FALSE, covariate_col = "missing_column"
-), silent = TRUE), "try-error"))
 stopifnot(inherits(try(synthetic$check_annotations(
   t(generated$X), as.data.frame(generated$meta), "sample", "label_observed",
   progress = FALSE, mismatch_rate = 0

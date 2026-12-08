@@ -30,8 +30,9 @@
 #              mismatch_rate=0.1,held_out
 #              ("loo" = leave-one-out). Defaults: 5, 3, 0.95, 0.025
 #   detect_unknown TRUE/FALSE; comma-separated values to compare (default FALSE)
-#   covariate_col comma-separated metadata columns to residualize
-#              (default none; synthetic data expose batch,time)
+#   shrinkage, grouped_unknown_validation, unknown_stray_samples,
+#   min_correction_samples, correction_repeat_tolerance, diagnostics
+#              pass package algorithm settings through the runner
 #   force      TRUE to recompute scenarios that already have a row file
 #   min_agreement  agreement gate passed to check_annotations() (default 0 =
 #              off; first_pass_agreement is recorded to apply cutoffs later)
@@ -47,6 +48,7 @@
 # run can be resumed.
 suppressMessages({library(data.table); library(SampleAnnotationLikelihood)})
 source("simulations/score_unknown.R")
+source("simulations/runner_helpers.R")
 
 # ---- Settings -----------------------------------------------------------------
 
@@ -55,32 +57,29 @@ opt <- list(input = "simulations/results/simulated_datasets_v2.rds",
             out = "simulations/results", cores = "1", subset = "", scenarios = "",
             task_id = Sys.getenv("SLURM_ARRAY_TASK_ID", "1"), n_tasks = "1",
             combine = "FALSE", rescore_unknown = "FALSE",
+            shrinkage = "0.1",
             cv_folds = "5", mismatch_repeats = "3", target_specificity = "0.95",
             margin_coverage = "0.025", mismatch_rate = "0.1",
             min_accuracy = "0.9",
             detect_unknown = "FALSE",
-            covariate_col = "",
+            grouped_unknown_validation = "FALSE",
+            unknown_stray_samples = "2",
+            min_correction_samples = "20",
+            correction_repeat_tolerance = "0.05",
+            diagnostics = "FALSE",
+            progress = "FALSE",
             min_agreement = "0", assess_feasibility = "TRUE",
             correction_gate_enabled = "TRUE",
             disable_feasibility_gates = "FALSE", force = "FALSE")
-for (a in args[grepl("=", args)]) {
-  kv <- strsplit(a, "=", fixed = TRUE)[[1]]
-  if (kv[1] == "refit_clean") stop("refit_clean has been removed; models are not refit.")
-  opt[[kv[1]]] <- paste(kv[-1], collapse = "=")
-}
+opt <- parse_runner_args(args, opt)
 # min_agreement = 0 disables the agreement gate so every scenario is fully
 # processed; first_pass_agreement is recorded to apply any cutoff afterwards.
 # Settings to compare: every combination is run on every scenario, on the same
 # seed, so differences between configs are paired. cv_folds: a number, or
 # "loo" for leave-one-sample-out (cv_folds = NULL in the package). A number
 # is capped at the smallest observed label count of the scenario.
-as_vals <- function(x) strsplit(x, ",", fixed = TRUE)[[1]]
-covariate_vals <- function(x) {
-  if (!nzchar(x)) return(character())
-  x <- gsub("[;|]", ",", x)
-  trimws(as_vals(x))
-}
-mismatch_rates <- as_vals(opt$mismatch_rate)
+as_vals <- runner_vals
+mismatch_rates <- runner_vals(opt$mismatch_rate)
 numeric_rates <- suppressWarnings(as.numeric(mismatch_rates))
 if (!length(mismatch_rates) || any(!nzchar(mismatch_rates)) ||
     any(mismatch_rates != "held_out" &
@@ -101,18 +100,32 @@ configs <- CJ(cv_folds = as_vals(opt$cv_folds),
               target_specificity = as.numeric(as_vals(opt$target_specificity)),
               margin_coverage = as.numeric(as_vals(opt$margin_coverage)),
               min_accuracy = as.numeric(as_vals(opt$min_accuracy)),
-              detect_unknown = as.logical(as_vals(opt$detect_unknown)),
+              shrinkage = as.numeric(as_vals(opt$shrinkage)),
+              grouped_unknown_validation = runner_bool(opt$grouped_unknown_validation, "grouped_unknown_validation"),
+              unknown_stray_samples = as.integer(as_vals(opt$unknown_stray_samples)),
+              min_correction_samples = as.integer(as_vals(opt$min_correction_samples)),
+              correction_repeat_tolerance = as.numeric(as_vals(opt$correction_repeat_tolerance)),
+              detect_unknown = runner_bool(opt$detect_unknown, "detect_unknown"),
+              correction_gate_enabled = runner_bool(opt$correction_gate_enabled, "correction_gate_enabled"),
+              diagnostics = runner_bool(opt$diagnostics, "diagnostics"),
+              progress = runner_bool(opt$progress, "progress"),
               sorted = FALSE)
 # The suffix distinguishes dual calibration and verdicts from historical runs.
-configs[, cfg := sprintf("cv%s_mr%d_ts%s_ma%s%s%s%s",
-                         cv_folds, mismatch_repeats, target_specificity, min_accuracy,
-                         ifelse(mismatch_rate == "0.1", "", paste0("_swap", mismatch_rate)),
-                         ifelse(margin_coverage == 0.025, "", paste0("_mc", margin_coverage)),
-                         ifelse(detect_unknown, "_du", ""))]
-if (nzchar(opt$covariate_col)) {
-  covariate_suffix <- gsub("[^A-Za-z0-9]+", "-", covariate_vals(opt$covariate_col))
-  configs[, cfg := paste0(cfg, "_cov", covariate_suffix)]
-}
+configs[, cfg := paste0(
+  sprintf("cv%s_mr%d_ts%s_ma%s", cv_folds, mismatch_repeats,
+          target_specificity, min_accuracy),
+  ifelse(mismatch_rate == "0.1", "", paste0("_swap", mismatch_rate)),
+  ifelse(margin_coverage == 0.025, "", paste0("_mc", margin_coverage)),
+  ifelse(detect_unknown, "_du", ""),
+  ifelse(shrinkage == 0.1, "", paste0("_sh", shrinkage)),
+  ifelse(grouped_unknown_validation, "_grouped_unknown", ""),
+  ifelse(unknown_stray_samples == 2L, "", paste0("_strays", unknown_stray_samples)),
+  ifelse(min_correction_samples == 20L, "", paste0("_corrn", min_correction_samples)),
+  ifelse(correction_repeat_tolerance == 0.05, "", paste0("_corrtol", correction_repeat_tolerance)),
+  ifelse(correction_gate_enabled, "", "_nogate"),
+  ifelse(diagnostics, "_diagnostics", ""),
+  ifelse(progress, "_progress", "")
+)]
 dirty_dir <- file.path(opt$out, "dirty")
 rows_dir <- file.path(opt$out, "rows")
 for (d in c(dirty_dir, rows_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
@@ -262,18 +275,20 @@ run_config <- function(sim, id, cfg, meta, X, md) {
   t0 <- Sys.time()
   rate <- if (cfg$mismatch_rate == "held_out") "held_out" else
     as.numeric(cfg$mismatch_rate)
-  covariate_col <- if (nzchar(opt$covariate_col)) {
-    covariate_vals(opt$covariate_col)
-  } else {
-    NULL
-  }
   check_args <- list(detect_unknown = cfg$detect_unknown, mismatch_rate = rate,
                      min_agreement = as.numeric(opt$min_agreement),
-                     covariate_col = covariate_col,
+                     shrinkage = cfg$shrinkage,
+                     grouped_unknown_validation = cfg$grouped_unknown_validation,
+                     unknown_stray_samples = cfg$unknown_stray_samples,
+                     min_correction_samples = cfg$min_correction_samples,
+                     correction_repeat_tolerance = cfg$correction_repeat_tolerance,
                      assess_feasibility = assess_feasibility,
-                     correction_gate_enabled = correction_gate_enabled)
+                     correction_gate_enabled = if (disable_gates) FALSE else
+                       cfg$correction_gate_enabled,
+                     diagnostics = cfg$diagnostics,
+                     progress = cfg$progress)
   args <- c(list(expr = X, metadata = md, sample_col = "sample", id_col = "label",
-                 cv_folds = folds, progress = FALSE,
+                 cv_folds = folds,
                  mismatch_repeats = cfg$mismatch_repeats,
                  margin_coverage = cfg$margin_coverage,
                  min_accuracy = as.numeric(cfg$min_accuracy),
@@ -308,7 +323,7 @@ run_scenario <- function(sim, id, g) {
   meta$label_true <- as.character(meta$label_true)
   X <- t(sim$X)   # the simulator returns samples x features
   md <- data.frame(sample = meta$sample, label = as.character(meta$label_observed),
-                   batch = meta$batch, time = meta$time, tissue = meta$tissue)
+                   batch = meta$batch, time = meta$time)
   for (k in todo) {
     cfg <- configs[cfg == k]
     res <- tryCatch(run_config(sim, id, cfg, meta, X, md),

@@ -2,16 +2,16 @@
 # Simulate_proteomics_from_GTEX_grid.R.
 
 suppressMessages({library(data.table); library(SampleAnnotationLikelihood)})
+source("simulations/runner_helpers.R")
 
 args <- commandArgs(trailingOnly = TRUE)
 opt <- list(
-  scenarios_file = "simulations/results/gtex_proteomics_scenarios.rds",
-  expr = "",
-  metadata = "",
-  out = "simulations/results/gtex_proteomics",
-  task_id = Sys.getenv("PBS_ARRAY_INDEX",
-                       Sys.getenv("PBS_ARRAYID",
-                                  Sys.getenv("SLURM_ARRAY_TASK_ID", "1"))),
+  scenarios_file = Sys.getenv("GTEX_PROTEOMICS_SCENARIOS",
+                              "simulations/results/gtex_proteomics_scenarios.rds"),
+  expr = Sys.getenv("GTEX_PROTEOMICS_EXPR", ""),
+  metadata = Sys.getenv("GTEX_PROTEOMICS_METADATA", ""),
+  out = Sys.getenv("GTEX_PROTEOMICS_OUT", "simulations/results/gtex_proteomics"),
+  task_id = Sys.getenv("SLURM_ARRAY_TASK_ID", "1"),
   n_tasks = "1",
   combine = "FALSE",
   cv_folds = "5",
@@ -22,7 +22,13 @@ opt <- list(
   min_accuracy = "0.9",
   min_agreement = "0",
   detect_unknown = "FALSE",
-  covariate_col = "",
+  shrinkage = "0.1",
+  grouped_unknown_validation = "FALSE",
+  unknown_stray_samples = "2",
+  min_correction_samples = "20",
+  correction_repeat_tolerance = "0.05",
+  diagnostics = "FALSE",
+  progress = "FALSE",
   assess_feasibility = "TRUE",
   disable_feasibility_gates = "FALSE",
   correction_gate_enabled = "TRUE",
@@ -30,18 +36,8 @@ opt <- list(
   subset = "",
   scenarios = ""
 )
-for (arg in args) {
-  if (!grepl("=", arg, fixed = TRUE)) stop("Arguments must be key=value.")
-  parts <- strsplit(arg, "=", fixed = TRUE)[[1]]
-  if (!parts[1] %in% names(opt)) stop("Unknown argument: ", parts[1])
-  opt[[parts[1]]] <- paste(parts[-1], collapse = "=")
-}
-
-as_vals <- function(x) strsplit(x, ",", fixed = TRUE)[[1]]
-covariate_vals <- function(x) {
-  if (!nzchar(x)) return(character())
-  trimws(as_vals(gsub("[;|]", ",", x)))
-}
+opt <- parse_runner_args(args, opt)
+as_vals <- runner_vals
 
 if (!file.exists(opt$scenarios_file)) {
   stop("Proteomics scenario RDS does not exist: ", opt$scenarios_file)
@@ -101,24 +97,34 @@ configs <- CJ(
   target_specificity = as.numeric(as_vals(opt$target_specificity)),
   margin_coverage = as.numeric(as_vals(opt$margin_coverage)),
   min_accuracy = as.numeric(as_vals(opt$min_accuracy)),
-  detect_unknown = as.logical(as_vals(opt$detect_unknown)),
+  shrinkage = as.numeric(as_vals(opt$shrinkage)),
+  grouped_unknown_validation = runner_bool(opt$grouped_unknown_validation, "grouped_unknown_validation"),
+  unknown_stray_samples = as.integer(as_vals(opt$unknown_stray_samples)),
+  min_correction_samples = as.integer(as_vals(opt$min_correction_samples)),
+  correction_repeat_tolerance = as.numeric(as_vals(opt$correction_repeat_tolerance)),
+  detect_unknown = runner_bool(opt$detect_unknown, "detect_unknown"),
+  correction_gate_enabled = runner_bool(opt$correction_gate_enabled, "correction_gate_enabled"),
+  diagnostics = runner_bool(opt$diagnostics, "diagnostics"),
+  progress = runner_bool(opt$progress, "progress"),
   sorted = FALSE
 )
 if (any(!is.finite(configs$target_specificity)) ||
     any(configs$target_specificity <= 0 | configs$target_specificity >= 1)) {
   stop("target_specificity values must be between 0 and 1.")
 }
-configs[, cfg := sprintf(
-  "cv%s_mr%d_ts%s_swap%s_mc%s_ma%s%s",
-  cv_folds, mismatch_repeats, target_specificity,
-  mismatch_rate,
-  margin_coverage, min_accuracy,
-  ifelse(detect_unknown, "_du", "")
+configs[, cfg := paste0(
+  sprintf("cv%s_mr%d_ts%s_swap%s_mc%s_ma%s",
+          cv_folds, mismatch_repeats, target_specificity,
+          mismatch_rate, margin_coverage, min_accuracy),
+  ifelse(detect_unknown, "_du", ""),
+  ifelse(shrinkage == 0.1, "", paste0("_sh", shrinkage)),
+  ifelse(grouped_unknown_validation, "_grouped_unknown", ""),
+  ifelse(unknown_stray_samples == 2L, "", paste0("_strays", unknown_stray_samples)),
+  ifelse(min_correction_samples == 20L, "", paste0("_corrn", min_correction_samples)),
+  ifelse(correction_repeat_tolerance == 0.05, "", paste0("_corrtol", correction_repeat_tolerance)),
+  ifelse(correction_gate_enabled, "", "_nogate"),
+  ifelse(diagnostics, "_diagnostics", "")
 )]
-if (nzchar(opt$covariate_col)) {
-  suffix <- gsub("[^A-Za-z0-9]+", "-", covariate_vals(opt$covariate_col))
-  configs[, cfg := paste0(cfg, "_cov", suffix)]
-}
 
 disable_gates <- identical(tolower(trimws(opt$disable_feasibility_gates)), "true")
 assess_feasibility <- if (disable_gates) FALSE else
@@ -236,7 +242,6 @@ run_config <- function(scenario, scenario_id, cfg) {
     min(as.integer(cfg$cv_folds), min(table(md$label)))
   rate <- if (cfg$mismatch_rate == "held_out") "held_out" else
     as.numeric(cfg$mismatch_rate)
-  covariate_col <- covariate_vals(opt$covariate_col)
   t0 <- Sys.time()
   result <- tryCatch(
     check_annotations(
@@ -249,10 +254,15 @@ run_config <- function(scenario, scenario_id, cfg) {
       min_accuracy = as.numeric(cfg$min_accuracy),
       min_agreement = as.numeric(opt$min_agreement),
       detect_unknown = as.logical(cfg$detect_unknown),
-      covariate_col = if (length(covariate_col)) covariate_col else NULL,
+      shrinkage = as.numeric(cfg$shrinkage),
+      grouped_unknown_validation = cfg$grouped_unknown_validation,
+      unknown_stray_samples = as.integer(cfg$unknown_stray_samples),
+      min_correction_samples = as.integer(cfg$min_correction_samples),
+      correction_repeat_tolerance = as.numeric(cfg$correction_repeat_tolerance),
       assess_feasibility = assess_feasibility,
       correction_gate_enabled = correction_gate_enabled,
-      progress = FALSE
+      diagnostics = cfg$diagnostics,
+      progress = cfg$progress
     ),
     error = function(e) e
   )

@@ -383,17 +383,16 @@ annotation_report <- function(result, file = "annotation_report.pdf") {
   }
   draw_page(list(unknown_plot), 1, 1)
 
-  # 6. Actual sample distributions; historical results may include dropped-refit scores.
-  final <- p[!p$excluded_from_refit, , drop = FALSE]
+  # 6. Actual sample distributions.
+  final <- p
   real_holdout <- if (is.null(first)) {
     empty("6. First-pass holdout", "Requires diagnostics = TRUE")
   } else histogram(first$annotation_margin, result$calibration$exclusion_margin_threshold,
                    "6. First-pass holdout", "Cutoff applies only to disagreements.",
                    "First-pass annotation margin")
-  missing_refit <- sum(p$excluded_from_refit)
   real_detection <- histogram(final$annotation_score_margin, result$thresholds$annotation_margin,
                               "Final annotation margins",
-                              paste("Dashed = calibrated cutoff; excluded from refit:", missing_refit),
+                              "Dashed = calibrated cutoff",
                               "Annotation margin")
   real_recovery <- histogram(final$top_score_margin, result$thresholds$correction_margin,
                              "Final top margins",

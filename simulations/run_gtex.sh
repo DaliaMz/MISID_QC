@@ -1,12 +1,12 @@
 #!/bin/bash
 #SBATCH --account=ssi_gen1
 #SBATCH --job-name=gtex_misid
-#SBATCH --array=1-10
+#SBATCH --array=1-30
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=16G
 #SBATCH --time=24:00:00
-#SBATCH --output=/home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/MISID_QC/simulations/logs/gtex_misid_%A_%a.out
-#SBATCH --error=/home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/MISID_QC/simulations/logs/gtex_misid_%A_%a.err
+#SBATCH --output=simulations/logs/gtex_misid_%A_%a.out
+#SBATCH --error=simulations/logs/gtex_misid_%A_%a.err
 
 # Submit with:  sbatch simulations/run_gtex.sh
 # (simulations/logs must already exist, or the job fails silently)
@@ -22,16 +22,17 @@
 # Setting RUN_ARGS replaces the default entirely. The agreement gate is off
 # (min_agreement=0); first_pass_agreement is recorded for each scenario. Finished
 # configs are skipped, so use a new out= directory or force=TRUE after a code change.
-set -eo pipefail
+set -euo pipefail
 
-# Activate Conda environment
-export HOME=/home/projects/ssi_gen1/people/dalmiz
-source ~/miniforge3/bin/activate
-conda activate jupyter
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONDA_ROOT="${CONDA_ROOT:-${HOME}/miniforge3}"
+CONDA_ENV="${CONDA_ENV:-jupyter}"
+mkdir -p "${REPO_ROOT}/simulations/logs"
 
-set -u
+source "${CONDA_ROOT}/bin/activate"
+conda activate "${CONDA_ENV}"
 
-cd /home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/MISID_QC
+cd "${REPO_ROOT}"
 
 # Automatically determine task ID and number of tasks
 TASK_ID="${SLURM_ARRAY_TASK_ID}"
@@ -41,14 +42,27 @@ N_TASKS="${SLURM_ARRAY_TASK_COUNT}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 # Default runner arguments
-RUN_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
+SCENARIOS_FILE="${SCENARIOS_FILE:-simulations/results/gtex_scenarios.rds}"
+if [[ -n "${GTEX_VST_FILE:-}" ]]; then
+  :
+elif [[ -n "${GTEX_DATA_DIR:-}" ]]; then
+  GTEX_VST_FILE="${GTEX_DATA_DIR}/GTEx_v11_VST.rds"
+else
+  GTEX_VST_FILE="GTEX/data/GTEx_v11_VST.rds"
+fi
+OUT_DIR="${OUT_DIR:-simulations/results}"
+PACKAGE_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
 
 # Print environment and task information
 echo "Conda environment: ${CONDA_DEFAULT_ENV}"
 echo "Rscript: $(which Rscript)"
 echo "Task: ${TASK_ID}/${N_TASKS}"
-echo "RUN_ARGS: ${RUN_ARGS}"
+echo "SCENARIOS_FILE: ${SCENARIOS_FILE}"
+echo "GTEX_VST_FILE: ${GTEX_VST_FILE}"
+echo "OUT_DIR: ${OUT_DIR}"
+echo "RUN_ARGS: ${PACKAGE_ARGS}"
 
 # shellcheck disable=SC2086
 Rscript simulations/Run_across_GTEX_simulations.R \
-  task_id="${SLURM_ARRAY_TASK_ID}" n_tasks="${N_TASKS}" ${RUN_ARGS}
+  task_id="${TASK_ID}" n_tasks="${N_TASKS}" \
+  scenarios_file="${SCENARIOS_FILE}" expr="${GTEX_VST_FILE}" out="${OUT_DIR}" ${PACKAGE_ARGS}

@@ -4,9 +4,9 @@ Development scripts for testing `check_annotations()`. Not part of the
 installed package (excluded via `.Rbuildignore`). Install the package first
 (`R CMD INSTALL .`), then run scripts from the repo root.
 
-On the PBS cluster, run `bash simulations/reinstall_package.sh` before
-submitting jobs. It activates the same `jupyter` Conda environment as the PBS
-runners, reinstalls the package, and prints its installed location. Do not
+Before submitting Slurm jobs, run `bash simulations/reinstall_package.sh`.
+It activates the `jupyter` Conda environment by default, reinstalls the
+package, and prints its installed location. Do not
 reinstall while simulation jobs are using the package.
 
 - `simulate.R`: `make_dataset()` builds Gaussian expression data with
@@ -84,21 +84,6 @@ with enrolled-label swaps.
 Unknown-individual detection uses the nearest-class Mahalanobis distance and
 the simulated-stranger threshold.
 
-`Simulate_full_dataset.R` also exposes categorical tissue and numeric time
-covariates. Default runs create `tissue` metadata with no tissue variance; set
-`covariate_nuisance_levels=c("none","categorical","numeric","both")` before
-sourcing to add covariate-specific grid scenarios. The modes respectively
-disable or enable tissue variance and the existing numeric `time` trend.
-`n_tissues` controls the number of categorical levels (default 4). Scenario
-parameters retain `n_tissues`, `var_tissue`, `var_numeric_covariate`, and
-`covariate_nuisance`, and `simulate_grid()` passes them to each dataset.
-
-The package and both runners can residualize fixed-effect covariates before
-modelling. Pass `covariate_col=tissue` to a runner for one metadata column, or
-a comma-separated list for multiple columns. The synthetic runner exposes
-`batch` and `time`; the GTEx runner exposes `tissue` (`SMTSD`) and `SMTS`.
-Covariate names are included in runner config names so adjusted and unadjusted
-results are not mixed.
 
 Existing saved results can be scored without refitting:
 
@@ -152,9 +137,9 @@ the other parameters (Q5), submit one-at-a-time sweeps on a subset, for example
 `RUN_ARGS="cv_folds=5 mismatch_repeats=1,3,5 subset=rep==1"`. Use a new `out=`
 directory or `force=TRUE` after changing the package.
 Both runners also accept `detect_unknown=TRUE,FALSE` to run each scenario in
-both detection modes; the default is `FALSE`. For PBS, submit with
-`RUN_ARGS='cv_folds=5 detect_unknown=TRUE,FALSE' qsub simulations/run_sims.pbs`
-or use `run_gtex.pbs` for the GTEx benchmark.
+both detection modes; the default is `FALSE`. Submit Slurm sweeps with
+`sbatch --export=ALL,RUN_ARGS='cv_folds=5 detect_unknown=TRUE,FALSE' simulations/run_sims.sh`
+or `sbatch --export=ALL,RUN_ARGS='cv_folds=5 detect_unknown=TRUE,FALSE' simulations/run_gtex.sh`.
 Both runners pool top-minus-each-alternative margins for the observed and
 simulated holdout reference.
 
@@ -210,8 +195,8 @@ pair even when the fraction is zero. Summaries record `swap_rate_target` and
 `swap_rate_actual`; the package default remains 0.1. For example:
 
 ```sh
-RUN_ARGS='cv_folds=5 mismatch_rate=0.1,held_out out=simulations/results_mismatch_rate' qsub simulations/run_gtex.pbs
-RUN_ARGS='cv_folds=5 mismatch_rate=0.1,held_out out=simulations/results_mismatch_rate' qsub simulations/run_sims.pbs
+RUN_ARGS='cv_folds=5 mismatch_rate=0.1,held_out out=simulations/results_mismatch_rate' sbatch --export=ALL simulations/run_gtex.sh
+RUN_ARGS='cv_folds=5 mismatch_rate=0.1,held_out out=simulations/results_mismatch_rate' sbatch --export=ALL simulations/run_sims.sh
 ```
 
 After the jobs finish, combine results from the same directory:

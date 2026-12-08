@@ -10,9 +10,7 @@
 #' top-versus-second margin and the annotation margin (top versus observed
 #' label). No probabilities are produced. Annotation margins are not
 #' probabilities that an observed annotation is correct. The function therefore
-#' leaves
-#' `annotation_correctness_probability` missing; simulated error prevalence
-#' does not identify a real-data annotation-error prevalence.
+#' therefore does not identify a real-data annotation-error prevalence.
 #'
 #' @param expr Numeric expression matrix, features by samples, with unique
 #'   sample names in `colnames(expr)`.
@@ -47,11 +45,6 @@
 #' @param mismatch_repeats Number of independent label-swap simulations whose
 #'   results are pooled to tune the annotation cutoff. Sensitivity and
 #'   specificity are in-sample simulation estimates.
-#' @param covariate_col Optional metadata column name, or character vector of
-#'   names, used to residualize expression before individual modelling. Categorical
-#'   covariates are fitted as fixed effects and numeric covariates as linear
-#'   effects. Covariates are removed without using individual identities or
-#'   mislabel/unknown truth, and missing covariate values are rejected.
 #' @param diagnostics Whether to include intermediate gate data in the result.
 #'   This is intended for understanding and plotting the validation steps; it
 #'   can add substantially to the result size.
@@ -85,7 +78,7 @@
 #'   instead, so far fewer models are fit, at the cost of slightly optimistic
 #'   (too large) unknown distances. It also affects the unknown cutoff.
 #' @return A list with sample-level `predictions`, raw `identity_scores`,
-#'   `performance`, `calibration`, `covariate_adjustment`,
+#'   `performance`, `calibration`,
 #'   `correction_gate`,
 #'   `mismatch_simulation`, `unknown_simulation`,
 #'   `unknown_simulation_scores`, `held_out` (count, fraction and IDs of samples held out as
@@ -151,7 +144,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
                               grouped_unknown_validation = FALSE,
                               unknown_stray_samples = 2L,
                               mismatch_repeats = 3L,
-                              covariate_col = NULL,
                               min_correction_samples = 20L,
                               correction_repeat_tolerance = 0.05,
                               correction_gate_enabled = TRUE,
@@ -182,20 +174,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   }
   metadata <- metadata[match(colnames(expr), sample_ids), , drop = FALSE]
   y <- as.character(metadata[[id_col]])
-  if (!is.null(covariate_col)) {
-    if (!is.character(covariate_col) || !length(covariate_col) ||
-        anyNA(covariate_col) || any(!nzchar(covariate_col)) ||
-        anyDuplicated(covariate_col)) {
-      stop("covariate_col must be NULL or a character vector of unique, non-empty metadata column names.")
-    }
-    missing_covariates <- setdiff(covariate_col, names(metadata))
-    if (length(missing_covariates)) {
-      stop("covariate_col is missing from metadata: ",
-           paste(missing_covariates, collapse = ", "))
-    }
-      covariates <- metadata[, covariate_col, drop = FALSE]
-      .validate_covariates(covariates)
-  }
   class_counts <- table(y)
   if (length(class_counts) < 2L || any(class_counts < 2L)) {
     stop("At least two individuals with at least two samples each are required.")
@@ -300,27 +278,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
 
   x <- t(expr)
   rownames(x) <- colnames(expr)
-  covariate_summary <- NULL
-  if (!is.null(covariate_col)) {
-    covariates <- metadata[, covariate_col, drop = FALSE]
-    x <- .covariate_residualize(x, covariates)
-    covariate_summary <- lapply(covariate_col, function(column) {
-      value <- metadata[[column]]
-      list(
-        column = column,
-        type = if (is.numeric(value)) "numeric" else "categorical",
-        levels = if (is.numeric(value)) NULL else sort(unique(as.character(value))),
-        n_levels = if (is.numeric(value)) NA_integer_ else length(unique(as.character(value)))
-      )
-    })
-    names(covariate_summary) <- covariate_col
-    if (isTRUE(progress)) {
-      message(sprintf(
-        "Residualizing expression against covariates: %s.",
-        paste(covariate_col, collapse = ", ")
-      ))
-    }
-  }
   oof_scores <- matrix(
     NA_real_, nrow = nrow(x), ncol = length(class_counts),
     dimnames = list(rownames(x), names(class_counts))
@@ -657,7 +614,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
 
   calibration <- list(
     method = "score_margin_threshold",
-    covariates = covariate_summary,
     margin_threshold = margin_threshold,
     exclusion_margin_threshold = top_margin_threshold,
     correction_margin = correction_threshold,
@@ -667,7 +623,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
     first_pass_agreement = first_pass_agreement,
     low_agreement = low_agreement,
     oof_agreement = oof_agreement,
-    dropped_individuals = character(),
     n_confidently_misassigned = sum(confidently_misassigned),
     mismatch_simulation = if (is.null(simulation)) NULL else list(
       rate = simulation_rate,
@@ -709,7 +664,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
       rep(NA_real_, length(y))
     },
     confidently_misassigned = confidently_misassigned,
-    annotation_correctness_probability = NA_real_,
     suspicious = flagged,
     potential_unknown_individual = unknown_flag,
     most_likely_alternative = ifelse(
@@ -717,7 +671,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
       predicted_id, NA_character_
     ),
     candidate_correction = NA_character_,
-    excluded_from_refit = FALSE,
     stringsAsFactors = FALSE
   )
   performance <- list(
@@ -801,10 +754,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   result <- list(
     predictions = predictions,
     identity_scores = oof_scores,
-    covariate_adjustment = if (is.null(covariate_summary)) NULL else list(
-      method = "residualize",
-      covariates = covariate_summary
-    ),
     performance = performance,
     calibration = calibration,
     mismatch_simulation = simulation,

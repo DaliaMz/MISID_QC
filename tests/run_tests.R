@@ -131,9 +131,6 @@ stopifnot(nrow(unknown_records) == result$performance$unknown_simulation_n,
                     unknown_records$nearest_class_distance > result$thresholds$unknown_distance))
 stopifnot(identical(dim(result$identity_scores), c(length(ids), 3L)))
 stopifnot(identical(result$predictions$sample_id, samples))
-stopifnot(all(is.na(
-  result$predictions$annotation_correctness_probability
-)))
 stopifnot(all(c("misannotation_detection", "identity_recovery",
                 "unknown_individual_detection") %in%
               names(result$feasibility)))
@@ -608,10 +605,14 @@ stopifnot(identical(held_rate_result$mismatch_simulation,
                     fixed_rate_result$mismatch_simulation))
 stopifnot(identical(dp$sample_id, colnames(X)))
 stopifnot(!("refit_clean" %in% names(formals(check_annotations))))
+stopifnot(!("covariate_col" %in% names(formals(check_annotations))))
+stopifnot(!"covariate_adjustment" %in% names(result))
+stopifnot(!"dropped_individuals" %in% names(result$calibration))
+stopifnot(!"excluded_from_refit" %in% names(result$predictions),
+          !"annotation_correctness_probability" %in% names(result$predictions))
 stopifnot(all(c("nearest_class_distance", "unknown_detection_score",
                 "unknown_detection_threshold") %in% names(dp)))
-stopifnot(!any(dp$excluded_from_refit),
-          !length(held_result$calibration$dropped_individuals),
+stopifnot(
           length(held_result$held_out$sample_ids) > 0L,
           any(dp$confidently_misassigned & !dp$suspicious),
           any(dp$confidently_misassigned & dp$suspicious),

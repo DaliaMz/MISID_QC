@@ -5,9 +5,12 @@ suppressMessages(library(data.table))
 
 args <- commandArgs(trailingOnly = TRUE)
 opt <- list(
-  metadata = "../GTEX_Protein/Jiang2020/gtex_proteomics_metadata.rds",
-  expr = "../GTEX_Protein/Jiang2020/gtex_proteomics_expression.rds",
-  out = "simulations/results/gtex_proteomics_scenarios.rds",
+  metadata = Sys.getenv("GTEX_PROTEOMICS_METADATA",
+                        "../GTEX_Protein/Jiang2020/gtex_proteomics_metadata.rds"),
+  expr = Sys.getenv("GTEX_PROTEOMICS_EXPR",
+                    "../GTEX_Protein/Jiang2020/gtex_proteomics_expression.rds"),
+  out = Sys.getenv("GTEX_PROTEOMICS_SCENARIOS",
+                   "simulations/results/gtex_proteomics_scenarios.rds"),
   n_labels = "5,10,20",
   n_per_label = "2,3,5,7,10,15,20,30,40,50",
   misid_rate = "0,0.05,0.1,0.2,0.4",

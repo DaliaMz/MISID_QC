@@ -13,11 +13,52 @@
 # `sample_info` with SAMPID, SMTS, SMTSD.
 suppressMessages(library(data.table))
 sys.source("simulations/Benchmark_grid.R", envir = environment())
+source("simulations/runner_helpers.R")
+
+if (sys.nframe() == 0L) {
+  gtex_opt <- parse_runner_args(commandArgs(trailingOnly = TRUE), list(
+    data_dir = Sys.getenv("GTEX_DATA_DIR", ""),
+    sample_info = Sys.getenv("GTEX_SAMPLE_INFO_FILE", ""),
+    expr = Sys.getenv("GTEX_VST_FILE", ""),
+    out = Sys.getenv("GTEX_SCENARIOS_OUT", "simulations/results/gtex_scenarios.rds"),
+    n_features = "2000",
+    n_labels = "5,10,20",
+    n_per_label = "2,3,5,7,10,15,20,30,40,50",
+    misid_rate = "0,0.05,0.1,0.2,0.4",
+    reps = "1,2,3"
+  ))
+  gtex_data_dir <- gtex_opt$data_dir
+  gtex_sample_info_file <- gtex_opt$sample_info
+  gtex_expr_file <- gtex_opt$expr
+  gtex_scenarios_out <- gtex_opt$out
+  n_features <- as.integer(gtex_opt$n_features)
+  gtex_n_labels <- as.integer(runner_vals(gtex_opt$n_labels))
+  gtex_n_per_label <- as.integer(runner_vals(gtex_opt$n_per_label))
+  gtex_misid_rates <- as.numeric(runner_vals(gtex_opt$misid_rate))
+  gtex_reps <- as.integer(runner_vals(gtex_opt$reps))
+}
 
 if (!exists("expr_vst") || !exists("sample_info")) {
-  ddir <- "/home/projects/ssi_gen1/people/dalmiz/Sample_Misassignment_0826/GTEX/data/"
-  sample_info <- fread(paste0(ddir, "GTEx_Analysis_v11_Annotations_SampleAttributesDS.txt"))
-  expr_vst <- readRDS(paste0(ddir, "GTEx_v11_VST.rds"))
+  gtex_data_dir <- if (exists("gtex_data_dir") && nzchar(gtex_data_dir)) {
+    gtex_data_dir
+  } else if (nzchar(Sys.getenv("GTEX_DATA_DIR"))) {
+    Sys.getenv("GTEX_DATA_DIR")
+  } else {
+    "../GTEX/data"
+  }
+  sample_info_file <- if (exists("gtex_sample_info_file") &&
+                          nzchar(gtex_sample_info_file)) {
+    gtex_sample_info_file
+  } else {
+    file.path(gtex_data_dir, "GTEx_Analysis_v11_Annotations_SampleAttributesDS.txt")
+  }
+  expr_file <- if (exists("gtex_expr_file") && nzchar(gtex_expr_file)) {
+    gtex_expr_file
+  } else {
+    file.path(gtex_data_dir, "GTEx_v11_VST.rds")
+  }
+  sample_info <- fread(sample_info_file)
+  expr_vst <- readRDS(expr_file)
 }
 if (!exists("min_tissue_samples")) min_tissue_samples <- 200  # tissues eligible for sets
 if (!exists("n_features")) n_features <- 2000                  # most variable genes per dataset
@@ -314,9 +355,14 @@ simulate_gtex_grid <- function(grid) {
 if (sys.nframe() == 0L) {
   gtex_sims <- simulate_gtex_grid(grid)
   cat(length(gtex_sims), "of", nrow(grid), "scenarios built\n")
-  # Run from the repo root so this lands where the runner looks for it.
-  dir.create("simulations/results", recursive = TRUE, showWarnings = FALSE)
-  saveRDS(gtex_sims, "simulations/results/gtex_scenarios.rds")
+  gtex_scenarios_out <- if (exists("gtex_scenarios_out")) {
+    gtex_scenarios_out
+  } else {
+    "simulations/results/gtex_scenarios.rds"
+  }
+  dir.create(dirname(gtex_scenarios_out), recursive = TRUE, showWarnings = FALSE)
+  saveRDS(gtex_sims, gtex_scenarios_out)
+  cat("Saved:", gtex_scenarios_out, "\n")
 }
 
 # Running one scenario:
