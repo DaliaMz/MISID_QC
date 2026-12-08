@@ -84,7 +84,8 @@
 #'   `unknown_simulation_scores`, `held_out` (count, fraction and IDs of samples held out as
 #'   confidently misassigned, from the first pass), `feasibility`, and
 #'   `thresholds` components. `predictions$potential_unknown_individual` is a
-#'   separate flag, not an `annotation_status` value. Predictions also include
+#'   separate flag, not an `annotation_status` value. It is `NA` when unknown
+#'   detection is disabled or does not have enough evidence. Predictions also include
 #'   the nearest-class distance and the unknown-detection score and threshold.
 #'   `predictions$annotation_status` is descriptive (flag, confidence,
 #'   agreement) and does not depend on `feasibility`.
@@ -127,8 +128,9 @@
 #'   the precision of proposed corrections. The result records its threshold,
 #'   retained count, coverage and in-sample accuracy in `calibration$correction_margin`.
 #'   Identity recovery appears feasible when that cutoff exists and the input
-#'   has at least 20 samples. Candidate corrections must also pass the unknown
-#'   and suspicious gates. Simulated swap distances are not used by this
+#'   has at least 20 samples. Candidate corrections require a supported correction
+#'   gate and suspicious, confident disagreement. Unknown-individual assessment
+#'   does not block candidate corrections. Simulated swap distances are not used by this
 #'   validation, and feasibility is not applied to the simulation rows. There is
 #'   no minimum retained simulated count; even one correct row
 #'   can meet the target. Repeated rows are dependent, and selecting and
@@ -504,23 +506,46 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
       statistic > unknown_threshold
     }
   }
-  unknown_flag <- is_unknown(unknown_statistic)
+  assessed_unknown_flag <- is_unknown(unknown_statistic)
+  assessed_stranger_flag <- is_unknown(stranger_statistic)
   unknown_simulation <- unknown$records
-  if (!is.null(unknown_simulation)) {
-    unknown_simulation$potential_unknown_individual <- is_unknown(stranger_statistic)
-  }
   unknown_metrics <- if (unknown$n) {
     .binary_metrics(
       c(rep(FALSE, sum(reference)), rep(TRUE, unknown$n)),
-      c(unknown_flag[reference], is_unknown(stranger_statistic)),
+      c(assessed_unknown_flag[reference], assessed_stranger_flag),
       c(unknown_statistic[reference], stranger_statistic)
     )
+  }
+  unknown_status <- if (!detect_unknown) {
+    "not_assessed"
+  } else if (unknown$n < 10L) {
+    "insufficient_evidence"
+  } else if (!is.null(unknown_metrics) &&
+             is.finite(unknown_metrics$sensitivity) &&
+             unknown_metrics$sensitivity >= 0.8) {
+    "appears_feasible"
+  } else {
+    "unreliable"
+  }
+  unknown_assessment_supported <- identical(unknown_status, "appears_feasible")
+  if (!unknown_assessment_supported) {
+    unknown_threshold <- NA_real_
+    unknown_flag <- rep(NA, length(y))
+  } else {
+    unknown_flag <- assessed_unknown_flag
+  }
+  if (!is.null(unknown_simulation)) {
+    unknown_simulation$potential_unknown_individual <- if (unknown_assessment_supported) {
+      assessed_stranger_flag
+    } else {
+      rep(NA, nrow(unknown_simulation))
+    }
   }
   if (isTRUE(progress)) {
     message(sprintf(
       "%d of %d samples lack a clean prediction (disagreement below correction margin %.3g); %d potential unknown (distance > %.3g).",
       sum(!confident_prediction), length(y), correction_threshold$threshold,
-      sum(unknown_flag), unknown_threshold
+      sum(unknown_flag, na.rm = TRUE), unknown_threshold
     ))
   }
   # Flagging depends on the annotation margin alone: a clearly beaten observed
@@ -702,16 +727,6 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
     } else {
       "unreliable"
     }
-    unknown_status <- if (!detect_unknown) {
-      "not_assessed"
-    } else if (unknown$n < 10L) {
-      "insufficient_evidence"
-    } else if (is.finite(unknown_metrics$sensitivity) &&
-               unknown_metrics$sensitivity >= 0.8) {
-      "appears_feasible"
-    } else {
-      "unreliable"
-    }
     feasibility <- list(
       misannotation_detection = detection_status,
       identity_recovery = recovery_status,
@@ -737,7 +752,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   }
   predictions$candidate_correction <- ifelse(
       flagged & reliable_correction &
-        confident_prediction & !unknown_flag &
+        confident_prediction &
         predicted_id != y,
       predicted_id,
       NA_character_

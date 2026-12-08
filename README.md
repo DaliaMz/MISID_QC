@@ -114,8 +114,10 @@ more than `correction_repeat_tolerance` (default 5 percentage points) below the
 target. The gate result records the threshold, counts, coverage, accuracy,
 repeat range, and reason. `predicted_id_clean`
 returns agreeing predictions and disagreements at or above the correction cutoff,
-even for unknown-flagged samples. Candidate corrections additionally require a
-suspicious flag and must not be flagged as unknown. Without a usable cutoff,
+even for potential unknown samples. Candidate corrections additionally require a
+suspicious flag. Unknown detection does not block annotation statuses or candidate
+corrections. When unknown detection is not assessed or is unreliable,
+`potential_unknown_individual` is missing for every sample. Without a usable cutoff,
 disagreements have no clean prediction. The former general abstention threshold
 and its outputs have been removed. Simulated correction validation does not
 apply the default distance-based unknown gate or the correction gate, so it

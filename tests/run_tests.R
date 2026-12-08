@@ -102,8 +102,10 @@ stopifnot(!any(result$predictions$annotation_status ==
                  "potential_unknown_individual"))
 stopifnot(isTRUE(all.equal(result$predictions$unknown_detection_score,
                            result$predictions$nearest_class_distance)))
-stopifnot(all(result$predictions$unknown_detection_threshold ==
-              result$thresholds$unknown_distance))
+stopifnot(isTRUE(all.equal(
+  result$predictions$unknown_detection_threshold,
+  rep(result$thresholds$unknown_distance, nrow(result$predictions))
+)))
 unknown_records <- result$unknown_simulation
 unknown_scores <- result$unknown_simulation_scores
 stopifnot(nrow(unknown_records) == result$performance$unknown_simulation_n,
@@ -324,17 +326,24 @@ unknown_off <- check_annotations(
   detect_unknown = FALSE, diagnostics = TRUE
 )
 stopifnot(is.null(unknown_off$unknown_simulation),
-          is.null(unknown_off$unknown_simulation_scores))
+          is.null(unknown_off$unknown_simulation_scores),
+          all(is.na(unknown_off$predictions$potential_unknown_individual)))
 set.seed(73)
 unknown_nearest <- check_annotations(
   expression, metadata, "sample", "individual", progress = FALSE,
   diagnostics = TRUE, mismatch_rate = 0.1
 )
-stopifnot(identical(
-  unknown_nearest$unknown_simulation$potential_unknown_individual,
-  unknown_nearest$unknown_simulation$nearest_class_distance >
-    unknown_nearest$thresholds$unknown_distance
-))
+if (unknown_nearest$feasibility$unknown_individual_detection == "appears_feasible") {
+  stopifnot(identical(
+    unknown_nearest$unknown_simulation$potential_unknown_individual,
+    unknown_nearest$unknown_simulation$nearest_class_distance >
+      unknown_nearest$thresholds$unknown_distance
+  ))
+} else {
+  stopifnot(is.na(unknown_nearest$thresholds$unknown_distance),
+            all(is.na(unknown_nearest$predictions$potential_unknown_individual)),
+            all(is.na(unknown_nearest$unknown_simulation$potential_unknown_individual)))
+}
 set.seed(74)
 grouped_validation <- SampleAnnotationLikelihood:::.unknown_validation(
   rbind(t(expression), t(expression[, 1:4]) + 8),
@@ -563,13 +572,17 @@ unknown_gated <- check_annotations(
   min_correction_samples = 1L, correction_repeat_tolerance = 1
 )
 up <- unknown_gated$predictions
-eligible_unknown <- up$potential_unknown_individual & up$suspicious &
-  up$confident_prediction & up$predicted_id != up$observed_id
 stopifnot(unknown_gated$feasibility$identity_recovery == "appears_feasible",
-          all(is.na(up$candidate_correction[eligible_unknown])),
-          all(up$potential_unknown_individual %in% c(TRUE, FALSE)))
+          all(up$potential_unknown_individual %in% c(TRUE, FALSE, NA)))
+if (unknown_gated$feasibility$unknown_individual_detection == "appears_feasible") {
+  stopifnot(all(up$potential_unknown_individual %in% c(TRUE, FALSE)))
+} else {
+  stopifnot(all(is.na(up$potential_unknown_individual)),
+            is.na(unknown_gated$thresholds$unknown_distance))
+}
 expected_candidates <- up$suspicious & up$confident_prediction &
-  !up$potential_unknown_individual & up$predicted_id != up$observed_id
+  up$predicted_id != up$observed_id &
+  unknown_gated$correction_gate$status == "supported"
 stopifnot(identical(!is.na(up$candidate_correction), expected_candidates))
 hp <- held_result$predictions
 expected_candidates <- hp$suspicious & hp$confident_prediction &
