@@ -30,7 +30,7 @@
 #'   selects the number of stratified cross-validation folds. Fold assignment
 #'   is randomized; call `set.seed()` beforehand for reproducible results.
 #' @param min_agreement Minimum fraction of samples whose out-of-fold top
-#'   predicted identity equals the observed identity. If agreement is below
+#'   predicted identity equals the annotated identity. If agreement is below
 #'   this value, the function stops before calibration. Defaults to 0.6;
 #'   a warning is issued when agreement is below 0.75.
 #' @param margin_coverage Quantile used to set the first-pass holdout cutoff.
@@ -77,13 +77,14 @@
 #'   and `cv_folds` is set, individuals are removed in `cv_folds` groups
 #'   instead, so far fewer models are fit, at the cost of slightly optimistic
 #'   (too large) unknown distances. It also affects the unknown cutoff.
-#' @return A list with five public sections:
+#' @return A list with six public sections:
 #'   `predictions` (minimal one-row-per-sample outcomes),
-#'   `detailed_prediction_info` (scores, margins, confidence, and raw identity
-#'   scores), `assessment` (feasibility, thresholds, held-out counts, gate, and
+#'   `detailed_prediction_info` (scores, margins, confidence, and unknown scores),
+#'   `identity_scores` (separate raw out-of-fold identity score matrix),
+#'   `assessment` (feasibility, thresholds, held-out counts, gate, and
 #'   estimated errors), `mismatch_simulation` (records and mismatch metrics),
 #'   and `unknown_simulation` (records, scores, threshold, status, and metrics).
-#'   `predictions$annotated_id` is the input observed/annotated identity,
+#'   `predictions$annotated_id` is the input annotated identity,
 #'   `predictions$predicted_id` is the clean usable prediction, and
 #'   `predictions$annotation_status` is one of the four descriptive statuses.
 #'   `potential_unknown_individual` is present in `predictions` only when unknown
@@ -668,7 +669,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
       "not an annotation-correctness probability."
     )
   )
-  detailed_prediction_info <- list(
+  detailed_prediction_info <- data.frame(
     sample_id = rownames(x),
     annotated_id = y,
     annotated_id_score = margins$observed_score,
@@ -680,7 +681,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
     confident_prediction = confident_prediction,
     unknown_detection_score = if (detect_unknown) unknown_statistic else
       rep(NA_real_, length(y)),
-    identity_scores = oof_scores
+    stringsAsFactors = FALSE
   )
   performance <- list(
     correct_identity_recovery_accuracy = mean(correct_identity),
@@ -859,6 +860,7 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
   result <- list(
     predictions = predictions,
     detailed_prediction_info = detailed_prediction_info,
+    identity_scores = oof_scores,
     assessment = assessment,
     mismatch_simulation = mismatch_simulation_result,
     unknown_simulation = unknown_simulation_result

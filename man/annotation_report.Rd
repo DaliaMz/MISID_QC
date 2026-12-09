@@ -10,15 +10,11 @@ annotation_report(result, file = "annotation_report.pdf")
 }
 \value{The PDF path, invisibly.}
 \description{
-Writes a six-page ggplot2 report covering the overview, first-pass holdout,
-misannotation calibration, recovery coverage, unknown detection, and actual
-sample distributions. Recovery coverage shows all simulated samples and the
-filtered correction-calibration samples, each relative to its own population.
-The marked correction cutoff is selected from the filtered samples. Run
-\code{\link{check_annotations}} with
-\code{diagnostics = TRUE} for the detailed plots; unavailable sections are labelled.
-The misannotation page shows detection targets, in-sample and verdict
-simulation rates, and exploratory estimated detection errors together.
+Writes a two-page portrait report covering sample outcomes, model feasibility,
+misannotation detection, identity recovery, unknown detection and reference
+calibration. Run \code{\link{check_annotations}} with
+\code{diagnostics = TRUE} for the detailed holdout and calibration plots.
+Unavailable sections are labelled.
 }
 \details{
 Internal validation uses simulated errors and is not ground truth or a

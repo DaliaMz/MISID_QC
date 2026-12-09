@@ -104,8 +104,7 @@ stopifnot(setequal(names(result$detailed_prediction_info),
                    c("sample_id", "annotated_id", "annotated_id_score",
                      "annotation_score_margin", "suspicious", "predicted_id",
                      "predicted_id_score", "predicted_score_margin",
-                     "confident_prediction", "unknown_detection_score",
-                     "identity_scores")))
+                     "confident_prediction", "unknown_detection_score")))
 stopifnot(!any(result$predictions$annotation_status ==
                  "potential_unknown_individual"))
 unknown_records <- result$unknown_simulation$records
@@ -134,7 +133,7 @@ stopifnot(nrow(unknown_records) == result$unknown_simulation$n_samples,
           identical(unknown_records$potential_unknown_individual,
                     unknown_records$nearest_class_distance >
                       result$assessment$thresholds$unknown_distance))
-stopifnot(identical(dim(result$detailed_prediction_info$identity_scores),
+stopifnot(identical(dim(result$identity_scores),
                     c(length(ids), 3L)))
 stopifnot(identical(result$predictions$sample_id, samples))
 stopifnot(all(c("misannotation_detection", "identity_recovery",
@@ -415,9 +414,9 @@ withCallingHandlers(
 )
 stopifnot(any(grepl("stratified 3-fold CV", cv_progress_messages)))
 stopifnot(any(grepl("Cross-validation folds: 3/3", cv_progress_messages)))
-stopifnot(identical(dim(cv_result$detailed_prediction_info$identity_scores),
+stopifnot(identical(dim(cv_result$identity_scores),
                     c(length(ids), 3L)))
-stopifnot(all(is.finite(cv_result$detailed_prediction_info$identity_scores)))
+stopifnot(all(is.finite(cv_result$identity_scores)))
 stopifnot(inherits(
   try(check_annotations(expression, metadata, "sample", "individual",
                          cv_folds = 5L), silent = TRUE),
@@ -639,7 +638,7 @@ stopifnot(identical(dp$sample_id, colnames(X)))
 stopifnot(!("refit_clean" %in% names(formals(check_annotations))))
 stopifnot(!("covariate_col" %in% names(formals(check_annotations))))
 stopifnot(setequal(names(result),
-                   c("predictions", "detailed_prediction_info",
+                   c("predictions", "detailed_prediction_info", "identity_scores",
                      "assessment", "mismatch_simulation",
                      "unknown_simulation")))
 detail <- held_result$detailed_prediction_info

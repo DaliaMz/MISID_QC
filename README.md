@@ -1,202 +1,190 @@
-# MISID_QC
+# SampleAnnotationLikelihood
 
-An R package for detecting and evaluating sample misannotations in
-repeated-measures RNA-seq data using shrinkage LDA, internal validation,
-probability calibration, and dataset-specific feasibility assessment.
+**Dataset-specific detection and evaluation of sample misannotations.**
 
-## Initial implementation
+`SampleAnnotationLikelihood` uses shrinkage linear discriminant analysis and
+internal simulations to evaluate whether molecular abundance profiles agree
+with annotated sample identities.
 
-The package accepts transformed expression data as a numeric matrix with
-features in rows and sample identifiers in columns. Metadata must include one
-row per sample and the annotated individual identifier. Sample identifiers are
-matched exactly; each individual needs at least two samples.
+The package works with transformed transcriptomic or proteomic data. It reports
+sample-level flags and correction candidates, plus dataset-specific feasibility
+and calibration information.
+
+## Input
+
+Pass a numeric matrix with:
+
+- features in rows;
+- sample identifiers in columns;
+- finite, non-missing values;
+- unique, non-empty column names.
+
+Pass matching metadata with one row per sample. The metadata must contain:
+
+- the sample identifier column; and
+- the annotated identity column.
+
+Each annotated identity needs at least two samples. The package does not
+normalize expression or abundance values and does not perform feature selection.
+
+## Quick start
 
 ```r
 results <- SampleAnnotationLikelihood::check_annotations(
   expr = expression_matrix,
   metadata = sample_metadata,
   sample_col = "sample",
-  id_col = "individual"
+  id_col = "individual",
+  diagnostics = TRUE
 )
+```
 
+Sample and metadata IDs must match exactly:
+
+```r
+identical(
+  sort(colnames(expression_matrix)),
+  sort(as.character(sample_metadata$sample))
+)
+```
+
+## Result object
+
+`check_annotations()` returns six top-level objects:
+
+```r
 results$predictions
 results$detailed_prediction_info
+results$identity_scores
 results$assessment
 results$mismatch_simulation
 results$unknown_simulation
 ```
 
-The initial implementation uses leave-one-sample-out shrinkage LDA and raw
-score margins (top versus second, and top versus annotated label). First-pass agreement
-below 75% triggers a warning. The run stops if first-pass agreement is below
-`min_agreement` (default 60%); set it to `0` to disable the gate when studying
-low-agreement simulations. The former `stop_on_low_agreement` argument has
-been removed. Confidently
-misassigned samples are held out of the calibration reference set, but the
-models are not refit. A sample is confidently misassigned when its prediction
-disagrees with its label and its annotation margin (top versus annotated label)
-exceeds the `margin_coverage` quantile (default 0.025) of reference margins
-from correctly predicted samples. The holdout reference pools
-top-minus-each-alternative margins. The label-swap simulation applies the same rule.
-Set `mismatch_rate = "held_out"` to use the first-pass held-out fraction as
-the swap rate instead of the default 0.1. This is not an estimate of the true
-error rate. Swaps are made in whole pairs, with at least one pair even when
-the held-out fraction is zero; the actual fraction can differ and is recorded
-as `calibration$mismatch_simulation$actual_rate`.
-The former `refit_clean` argument has been removed; omit it from existing calls.
-Flagging uses a margin threshold and a compulsory label-swap simulation.
-Margins
-are **not** annotation-correctness probabilities: no absolute probability
-that a sample is correctly annotated is reported because the true error
-prevalence is unknown. Internal artificial relabeling and leave-one-individual-
-out experiments provide exploratory, dataset-specific performance summaries.
-`results$unknown_simulation$records` contains the held-out-individual sample records,
-including their original and randomly assigned labels, predictions, margins,
-nearest-class distances, and unknown flags. The corresponding raw LDA scores
-are in `results$unknown_simulation$identity_scores`, in the same row order; held-out
-classes have `NA` scores. Both are `NULL` when unknown detection is disabled
-or no held-out-individual samples can be simulated. The scores come from
-different models and are intended for class comparisons within each sample.
-Relabeling metrics: detection sensitivity comes from the simulated pairwise
-swaps. The result reports in-sample simulated sensitivity and specificity.
-The final cutoff maximizes simulated-swap sensitivity while independently
-requiring both reference and unchanged simulated specificity to meet
-`target_specificity`. Swap simulation is required and no all-wrong-label
-fallback threshold is used.
-The detection verdict uses simulated sensitivity (target 80%) and specificity
-(target `target_specificity`). It is `appears_feasible` when both meet their
-targets, `unreliable` when either misses by more than 10 percentage points, and
-`below_target` for smaller shortfalls (including exactly 10 points). The rates
-are in-sample; without simulated positives or unchanged samples the verdict is
-insufficient evidence.
-This verdict does not change sample flags or candidate corrections.
-`performance$misannotation_detection$simulated_specificity` is the verdict
-estimate, while `specificity` is the original reference specificity.
-`performance$estimated_detection_errors` uses the observed suspicious-flag
-fraction and these simulated rates to estimate the misannotation fraction:
-`(flag fraction - (1 - specificity)) / (sensitivity + specificity - 1)`.
-It projects the numbers of false positives and missed misannotations at that
-estimate and at +/- 2.5 percentage points, bounded to 0--100%. These are
-expected counts under each assumed prevalence, not confidence intervals or
-guaranteed counts; the alternative assumptions need not reproduce the observed
-flag count. Estimates are unavailable when simulated rates are missing, do not
-distinguish errors, or imply a prevalence outside 0--100%. When sensitivity
-and specificity barely distinguish errors, the estimate can be highly unstable.
-Swaps may not represent real misannotations, especially unknown individuals.
-The report includes the estimates; `progress = TRUE` also displays them.
-The report's cutoff curves show in-sample rates.
-The pairwise swap metrics are kept as diagnostics
-(`performance$pairwise_swap_detection`);
-precision reflects those artificial scenarios, not a population error
-prevalence. Recovery on simulated misannotated samples and the precision and
-recall of proposed corrections are in `performance$recovery_accuracy_misannotated`
-and `performance$correction_validation`.
-Other summaries use the same out-of-fold predictions for threshold selection and
-performance, so they are not independent estimates and should not be used as
-confirmed error rates. `annotation_status` is descriptive (flag, confidence,
-agreement) and is not overwritten by feasibility, which is reported separately
-in `results$assessment$feasibility`. All samples, including held-out samples, are
-`suspicious` only when their annotation margin exceeds the calibrated cutoff.
-Every input sample has a row in `predictions`.
-The status values are `no_evidence_of_incorrect_annotation`,
-`weak_disagreement`, `suspicious_with_candidate_correction`, and
-`suspicious_without_reliable_alternative`.
-For correction calibration, simulations include swapped samples plus unchanged
-samples predicted as a different identity. The lowest top-margin cutoff reaching
-`min_accuracy` (default 90%) on that filtered set is recorded in
-`thresholds$correction_margin`; the retained count, coverage and in-sample accuracy are in
-`calibration$correction_margin`, together with repeat-level accuracy. Swaps predicted
-as their simulated label are included, so this accuracy is not the precision of
-proposed corrections. Candidate corrections are enabled only by
-`correction_gate`: at least 20 input samples, at least
-`min_correction_samples` (default 20) eligible simulated rows retained at the
-cutoff, pooled accuracy at least `min_accuracy`, and every repeat accuracy no
-more than `correction_repeat_tolerance` (default 5 percentage points) below the
-target. The gate result records the threshold, counts, coverage, accuracy,
-repeat range, and reason. `predictions$predicted_id`
-returns agreeing predictions and disagreements at or above the correction cutoff,
-even for potential unknown samples. Candidate corrections additionally require a
-suspicious flag. Unknown detection does not block annotation statuses or candidate
-corrections. When unknown detection is not assessed or is unreliable,
-`potential_unknown_individual` is missing for every sample. Without a usable cutoff,
-disagreements have no clean prediction. The former general abstention threshold
-and its outputs have been removed. Simulated correction validation does not
-apply the default distance-based unknown gate or the correction gate, so it
-does not exactly reproduce final candidates. The correction gate requires enough
-retained rows, but the cutoff and accuracy use the same simulations, whose rows may be
-dependent, so the estimate can be optimistic.
+`diagnostics` is optional and adds `results$diagnostics` when
+`diagnostics = TRUE`.
 
-To inspect the individual stages and plot the margins and cutoffs, load the
-development version and request diagnostics:
+### `predictions`
+
+A clean, one-row-per-sample table:
+
+- `sample_id`
+- `annotated_id`
+- `annotation_status`
+- `predicted_id`
+- `potential_unknown_individual`, only when unknown detection is supported
+
+`annotation_status` is one of:
+
+- `no_evidence_of_incorrect_annotation`
+- `weak_disagreement`
+- `suspicious_with_candidate_correction`
+- `suspicious_without_reliable_alternative`
+
+### `detailed_prediction_info`
+
+A detailed sample-level data frame:
+
+- `sample_id`
+- `annotated_id`
+- `annotated_id_score`
+- `annotation_score_margin`
+- `suspicious`
+- `predicted_id`
+- `predicted_id_score`
+- `predicted_score_margin`
+- `confident_prediction`
+- `unknown_detection_score`
+
+### `identity_scores`
+
+A sample-by-identity matrix of raw out-of-fold shrinkage-LDA scores.
+
+### `assessment`
+
+Contains dataset-level settings, thresholds, feasibility, held-out counts,
+correction-gate output, prediction coverage, and estimated detection errors.
+
+### `mismatch_simulation`
+
+Contains mismatch settings and summary values, repeat-level sample records,
+and mismatch-derived detection, correction, and recovery metrics.
+
+### `unknown_simulation`
+
+Contains unknown-detection status and settings, the unknown threshold, held-out
+stranger records, raw stranger scores, and detection metrics. If unknown
+detection is disabled or unsupported, the threshold and per-sample unknown flags
+are not asserted.
+
+## Annotation decisions
+
+The package uses two main margins:
+
+- **top score minus second score**: how strongly a sample favours a top identity;
+- **top score minus annotated-identity score**: how strongly a sample conflicts
+  with its annotation.
+
+A sample is held out of the mismatch calibration reference when its first-pass
+prediction disagrees and exceeds the `margin_coverage` cutoff.
+
+Candidate corrections require:
+
+- a suspicious annotation margin;
+- a supported correction gate;
+- a confident prediction; and
+- a predicted identity different from the annotated identity.
+
+Unknown detection does not block candidate corrections.
+
+## Feasibility and thresholds
+
+Key options include:
 
 ```r
-devtools::load_all()
-result <- check_annotations(
-  expression_matrix, sample_metadata, "sample", "individual",
-  diagnostics = TRUE
-)
-source("scripts/plot_check_annotation_gates.R")
-diagnostic_tables <- plot_check_annotation_gates(
-  result, file = "annotation-gates.pdf"
-)
-
-diagnostic_tables$first_pass
-diagnostic_tables$final_pass
-diagnostic_tables$annotation_threshold
+target_specificity = 0.95
+min_accuracy = 0.90
+margin_coverage = 0.025
+mismatch_repeats = 3
+min_correction_samples = 20
+correction_repeat_tolerance = 0.05
+mismatch_rate = 0.10
+detect_unknown = TRUE
+min_agreement = 0
 ```
 
-For a printable six-page overview, holdout and calibration plots, recovery
-coverage, unknown detection, and sample score distributions, write a PDF with:
+`mismatch_rate` can also be `"held_out"` to use the first-pass held-out fraction.
+Swaps are made in pairs, with at least one pair even when the fraction is zero.
+
+Identity recovery is:
+
+- `appears_feasible` when the correction gate is supported;
+- `insufficient_evidence` when correction calibration is unavailable or lacks
+  enough retained rows/samples;
+- `unreliable` when retained accuracy or repeat stability misses the target.
+
+The correction gate requires at least 20 input samples by default and at least
+20 retained eligible simulated rows at the selected cutoff. Pooled retained
+accuracy must meet `min_accuracy`, and repeat-level accuracy must be sufficiently
+stable.
+
+## QC report
+
+Generate a two-page portrait PDF:
 
 ```r
-result <- check_annotations(expression_matrix, sample_metadata, "sample", "individual",
-                            diagnostics = TRUE)
-annotation_report(result, "annotation-report.pdf")
+annotation_report(results, "annotation-report.pdf")
 ```
 
-The report uses ggplot2, which must be installed before installing this package.
-The misannotation page shows detection targets, in-sample and cross-simulation
-rates, and estimated detection errors together. When cross-fitting is
-unavailable, it labels the verdict rates as in-sample or unavailable.
-Its recovery page compares all simulated samples with the filtered
-correction-calibration samples. Coverage is relative to each population, so
-equal coverage does not necessarily mean the same top-margin cutoff. The
-marked correction cutoff is selected from the filtered samples.
-Margins and unknown scores are plotted on their original, untransformed scales.
-The report marks detailed calibration plots unavailable if diagnostics were
-not retained. Its simulated validation estimates are exploratory, not true
-error rates or sample-level probabilities.
+Use `diagnostics = TRUE` to retain the detailed calibration populations used
+by the report and plotting helpers.
 
-The PDF is a two-page report: the first page summarizes sample outcomes,
-model feasibility, reference-set construction, and exploratory error estimates;
-the second page shows misannotation detection, identity recovery, and unknown
-detection calibration curves. Diagnostics are opt-in because detailed plots
-retain additional intermediate score and margin data.
+## Interpretation
 
-For one saved GTEx simulation scenario, run from the repository root:
+Margin values and rates are not absolute probabilities of annotation correctness.
+Detection estimates use the same internal mismatch mechanism used to calibrate
+the thresholds. Estimated misannotation burdens are exploratory projections,
+not independently validated prevalence estimates or confidence intervals.
 
-```sh
-Rscript scripts/run_gtex_scenario_diagnostics.R \
-  scenario=12 \
-  scenarios_file=simulations/results/gtex_scenarios.rds \
-  expr=/path/to/GTEx_v11_VST.rds
-```
-
-The wrapper installs the current checkout into the default R library with
-`devtools::install_local(force = TRUE)` before loading it. It then uses the scenario's
-observed labels, selects the top variable features within that scenario
-(default 2,000, matching the GTEx runner), disables unknown-individual
-detection, and writes a gate PDF and an RDS bundle to
-`simulations/results/gtex_diagnostics/`. Pass `out=...`, `n_features=...`,
-`cv_folds=...` (or `cv_folds=loo`), and the other supported diagnostic settings
-to change defaults. It also writes `scenario_<id>_first_pass_truth.pdf`, built
-by `plot_first_pass_truth()` in `scripts/plot_first_pass_truth.R`: first-page
-top/annotation margin distributions for correctly predicted versus
-disagreeing samples, then first-pass top and annotation margins coloured by the true `is_misid` status, the
-exclusion cutoff, which samples were held out, and holdout precision/recall.
-The simulation seed is used by default; `seed=...` can
-override it. The RDS includes the full result, diagnostic tables, scenario
-truth and parameters.
-
-This version does not normalize raw counts or select features. Supply
-appropriately transformed expression values.
+Candidate corrections should be independently reviewed before changing sample
+metadata.

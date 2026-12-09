@@ -37,8 +37,9 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
 \item{diagnostics}{Whether to retain intermediate gate and threshold data.}
 }
 \value{
-A list containing five public sections: \code{predictions} for clean one-row-per-sample
+A list containing \code{predictions} for clean one-row-per-sample
 outcomes, \code{detailed_prediction_info} for scores and margins,
+\code{identity_scores} for the separate raw out-of-fold score matrix,
 \code{assessment} for feasibility, thresholds, held-out information and correction
 gating, \code{mismatch_simulation} for mismatch records and metrics, and
 \code{unknown_simulation} for unknown-detection records and metrics. Optional
