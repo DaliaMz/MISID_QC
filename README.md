@@ -146,9 +146,9 @@ target_specificity = 0.95
 min_accuracy = 0.90
 margin_coverage = 0.025
 mismatch_repeats = 3
-min_correction_samples = 20
+min_correction_samples = 3
 correction_repeat_tolerance = 0.05
-mismatch_rate = 0.10
+mismatch_rate = "held_out"
 detect_unknown = TRUE
 min_agreement = 0
 ```
@@ -164,7 +164,7 @@ Identity recovery is:
 - `unreliable` when retained accuracy or repeat stability misses the target.
 
 The correction gate requires at least 20 input samples by default and at least
-20 retained eligible simulated rows at the selected cutoff. Pooled retained
+3 retained eligible simulated rows at the selected cutoff. Pooled retained
 accuracy must meet `min_accuracy`, and repeat-level accuracy must be sufficiently
 stable.
 

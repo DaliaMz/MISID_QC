@@ -51,7 +51,7 @@ else
   GTEX_VST_FILE="GTEX/data/GTEx_v11_VST.rds"
 fi
 OUT_DIR="${OUT_DIR:-simulations/results}"
-PACKAGE_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
+PACKAGE_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=held_out target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0 min_correction_samples=3}"
 
 # Print environment and task information
 echo "Conda environment: ${CONDA_DEFAULT_ENV}"

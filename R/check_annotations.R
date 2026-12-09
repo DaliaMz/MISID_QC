@@ -42,6 +42,7 @@
 #'   samples. Swaps are rounded to whole pairs, with at least one pair for
 #'   `"held_out"`, even when no samples were held out. The actual simulated
 #'   fraction may differ. A positive numeric rate or `"held_out"` is required.
+#'   Defaults to `"held_out"`.
 #' @param mismatch_repeats Number of independent label-swap simulations whose
 #'   results are pooled to tune the annotation cutoff. Sensitivity and
 #'   specificity are in-sample simulation estimates.
@@ -57,6 +58,7 @@
 #'   retains the raw prediction.
 #' @param min_correction_samples Minimum number of eligible simulated rows
 #'   retained at the correction cutoff before candidate corrections are enabled.
+#'   Defaults to 3.
 #' @param correction_repeat_tolerance Maximum permitted shortfall of the lowest
 #'   repeat-level correction accuracy below `min_accuracy`.
 #' @param correction_gate_enabled Whether candidate corrections require the
@@ -142,12 +144,12 @@ check_annotations <- function(expr, metadata, sample_col, id_col,
                               assess_feasibility = TRUE,
                               progress = interactive(), cv_folds = NULL,
                               min_agreement = 0.6, margin_coverage = 0.025,
-                              mismatch_rate = 0.1,
+                              mismatch_rate = "held_out",
                               min_accuracy = 0.9, detect_unknown = TRUE,
                               grouped_unknown_validation = FALSE,
                               unknown_stray_samples = 2L,
                               mismatch_repeats = 3L,
-                              min_correction_samples = 20L,
+                              min_correction_samples = 3L,
                               correction_repeat_tolerance = 0.05,
                               correction_gate_enabled = TRUE,
                               diagnostics = FALSE) {

@@ -20,7 +20,7 @@ opt <- list(
   n_features = "2000",
   cv_folds = "5",
   mismatch_repeats = "1",
-  mismatch_rate = "0.1",
+  mismatch_rate = "held_out",
   margin_coverage = "0.025",
   target_specificity = "0.95",
   min_agreement = "0.6",

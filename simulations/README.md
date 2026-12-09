@@ -188,7 +188,7 @@ Rscript simulations/Run_across_GTEX_proteomics_simulations.R \
 ```
 
 Both runners also accept `mismatch_rate=held_out` or a comma-separated
-comparison such as `mismatch_rate=0.1,held_out`. The held-out fraction is
+comparison such as `mismatch_rate=held_out,0.1`. The held-out fraction is
 computed over all input samples and applied to the simulation reference; it is
 not verified error prevalence. Swaps occur in whole pairs, with at least one
 pair even when the fraction is zero. Summaries record `swap_rate_target` and

@@ -432,7 +432,7 @@ stopifnot(inherits(
 ))
 
 stopifnot(result$mismatch_simulation$summary$repeats == 3L)
-stopifnot(result$mismatch_simulation$summary$target_rate == 0.1)
+stopifnot(identical(result$assessment$settings$mismatch_rate, "held_out"))
 for (disabled_rate in list(0, NULL)) {
   stopifnot(inherits(
     try(check_annotations(
@@ -548,7 +548,7 @@ if (any(retained)) {
             correction_calibration$accuracy >= held_result$assessment$settings$min_accuracy)
 }
 stopifnot(!is.null(held_result$assessment$correction_gate),
-          identical(held_result$assessment$correction_gate$n_retained_required, 20L))
+          identical(held_result$assessment$correction_gate$n_retained_required, 3L))
 candidate_status <- held_result$predictions$annotation_status ==
   "suspicious_with_candidate_correction"
 stopifnot(all(held_result$detailed_prediction_info$predicted_score_margin[

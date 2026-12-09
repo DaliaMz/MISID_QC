@@ -6,10 +6,10 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
   target_specificity = 0.95, assess_feasibility = TRUE,
   progress = interactive(), cv_folds = NULL,
   min_agreement = 0.6, margin_coverage = 0.025,
-  mismatch_rate = 0.1, min_accuracy = 0.9, detect_unknown = TRUE,
+  mismatch_rate = "held_out", min_accuracy = 0.9, detect_unknown = TRUE,
   grouped_unknown_validation = FALSE, unknown_stray_samples = 2L,
   mismatch_repeats = 3L,
-  min_correction_samples = 20L, correction_repeat_tolerance = 0.05,
+  min_correction_samples = 3L, correction_repeat_tolerance = 0.05,
   correction_gate_enabled = TRUE,
   diagnostics = FALSE)
 }
@@ -25,9 +25,9 @@ check_annotations(expr, metadata, sample_col, id_col, shrinkage = 0.1,
 \item{cv_folds}{Leave-one-sample-out when \code{NULL}, otherwise a stratified fold count.}
 \item{min_agreement}{Minimum out-of-fold agreement required before calibration.}
 \item{margin_coverage}{Quantile used for the first-pass holdout cutoff. The reference pools top-minus-alternative margins.}
-\item{mismatch_rate}{Positive numeric swap fraction or \code{"held_out"} to use the first-pass held-out fraction.}
+\item{mismatch_rate}{Positive numeric swap fraction or \code{"held_out"} to use the first-pass held-out fraction. Defaults to \code{"held_out"}.}
 \item{min_accuracy}{Target agreement for selecting the correction cutoff.}
-\item{min_correction_samples}{Minimum eligible simulated rows retained at the correction cutoff before candidate corrections are enabled.}
+\item{min_correction_samples}{Minimum eligible simulated rows retained at the correction cutoff before candidate corrections are enabled. Defaults to 3.}
 \item{correction_repeat_tolerance}{Maximum permitted shortfall of the lowest repeat-level correction accuracy below \code{min_accuracy}.}
 \item{detect_unknown}{Whether to run nearest-class unknown-individual validation.}
 \item{grouped_unknown_validation}{Whether held-out individuals are processed in groups instead of individually.}

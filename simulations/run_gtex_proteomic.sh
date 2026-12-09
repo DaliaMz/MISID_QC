@@ -50,7 +50,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 SCENARIOS_FILE="${SCENARIOS_FILE:-simulations/results/gtex_proteomics_scenarios.rds}"
 PROTEOMICS_EXPR="${GTEX_PROTEOMICS_EXPR:-}"
 OUT_DIR="${OUT_DIR:-simulations/results/gtex_proteomics}"
-PACKAGE_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=0.1 target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0}"
+PACKAGE_ARGS="${RUN_ARGS:-cv_folds=5 mismatch_repeats=3 mismatch_rate=held_out target_specificity=0.95 margin_coverage=0.025 min_accuracy=0.9 detect_unknown=FALSE min_agreement=0 min_correction_samples=3}"
 
 # Print environment and task information
 echo "Conda environment: ${CONDA_DEFAULT_ENV}"
